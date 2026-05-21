@@ -1,0 +1,30 @@
+# Keep the build context lean — node_modules + dist + generated are
+# rebuilt inside the image; tests, configs, and env files don't belong
+# in the image at all.
+
+node_modules
+dist
+generated
+
+.env
+.env.*
+!.example.env
+
+.git
+.gitignore
+.github
+
+*.md
+!README.md
+
+.vscode
+.idea
+.DS_Store
+
+# Test + lint artifacts
+coverage
+*.log
+.eslintcache
+
+# Local dev infra (Railway provides its own Postgres + bucket)
+docker-compose.yml

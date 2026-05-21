@@ -1,0 +1,188 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id                    String                    @id @default(cuid())
+  dateCreated           DateTime                  @default(now()) @map("date_created")
+  username              String                    @unique
+  email                 String                    @unique
+  emailVerifiedAt       DateTime?                 @map("email_verified_at")
+  password              String
+  stripeCustomerId      String?                   @unique @map("stripe_customer_id")
+  stripeSubscriptionId  String?                   @unique @map("stripe_subscription_id")
+  subscriptionTier      String                    @default("free") @map("subscription_tier")
+  subscriptionStatus    String?                   @map("subscription_status")
+  subscriptionPeriodEnd DateTime?                 @map("subscription_period_end")
+  userSessions          UserSession[]
+  verificationCodes     EmailVerificationCode[]
+  pendingEmailChange    PendingEmailChange?
+  configs               Config[]                  @relation("ConfigCreator")
+  editedConfigs         Config[]                  @relation("ConfigLastEditor")
+  ownedCollections      Collection[]              @relation("OwnedCollections")
+  collectionMemberships CollectionMember[]
+  uploadedAssets        ConfigAsset[]
+  workshopLookupQuota   WorkshopLookupQuota?
+
+  @@map("user")
+}
+
+model WorkshopLookupQuota {
+  userId    String   @id @map("user_id")
+  // YYYY-MM-DD in UTC. Reset by comparing this against today.
+  day       String
+  count     Int      @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("workshop_lookup_quota")
+}
+
+model Collection {
+  id          String   @id @default(cuid())
+  owner       User     @relation("OwnedCollections", fields: [ownerId], references: [id], onDelete: Cascade)
+  ownerId     String   @map("owner_id")
+  name        String
+  description String   @default("")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  members     CollectionMember[]
+  configs     Config[]
+
+  @@index([ownerId])
+  @@map("collection")
+}
+
+model CollectionMember {
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  collectionId String     @map("collection_id")
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId       String     @map("user_id")
+  // 'pending' until the invitee accepts. Only 'accepted' rows grant access.
+  status       String     @default("pending")
+  invitedAt    DateTime   @default(now()) @map("invited_at")
+  acceptedAt   DateTime?  @map("accepted_at")
+
+  @@id([collectionId, userId])
+  @@index([userId, status])
+  @@map("collection_member")
+}
+
+model Config {
+  id            String      @id @default(cuid())
+  user          User        @relation("ConfigCreator", fields: [userId], references: [id], onDelete: Cascade)
+  userId        String      @map("user_id")
+  // Who last edited this config. Defaults to the creator on insert, but in a
+  // shared collection the last editor can be a different member. Restrict on
+  // delete so we never lose attribution silently — the user must be reassigned
+  // (or the config deleted) before deleting the editor.
+  updatedBy     User        @relation("ConfigLastEditor", fields: [updatedById], references: [id], onDelete: Restrict)
+  updatedById   String      @map("updated_by_id")
+  collection    Collection? @relation(fields: [collectionId], references: [id], onDelete: SetNull)
+  collectionId  String?     @map("collection_id")
+  name          String
+  description   String      @default("")
+  status        String      @default("draft")
+  scenarioId    String      @default("") @map("scenario_id")
+  maxPlayers    Int         @default(0) @map("max_players")
+  modCount      Int         @default(0) @map("mod_count")
+  crossPlatform Boolean     @default(false) @map("cross_platform")
+  serverConfig  Json        @map("server_config")
+  campaignGuide String      @default("") @map("campaign_guide")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  assets        ConfigAsset[]
+
+  @@index([userId, status])
+  @@index([userId, name])
+  @@index([collectionId])
+  @@index([updatedById])
+  @@map("config")
+}
+
+model ConfigAsset {
+  id          String   @id @default(cuid())
+  config      Config   @relation(fields: [configId], references: [id], onDelete: Cascade)
+  configId    String   @map("config_id")
+  uploader    User     @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+  uploaderId  String   @map("uploader_id")
+  filename    String
+  mimeType    String   @map("mime_type")
+  sizeBytes   Int      @map("size_bytes")
+  storageKey  String   @unique @map("storage_key")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([configId, createdAt])
+  @@map("config_asset")
+}
+
+model WorkshopSearchCache {
+  query      String   @id
+  payload    Json
+  fetchedAt  DateTime @default(now()) @map("fetched_at")
+
+  @@map("workshop_search_cache")
+}
+
+model WorkshopModCache {
+  modId      String   @id @map("mod_id")
+  payload    Json
+  fetchedAt  DateTime @default(now()) @map("fetched_at")
+  upstreamOk Boolean  @map("upstream_ok")
+
+  @@map("workshop_mod_cache")
+}
+
+model ProcessedStripeEvent {
+  eventId     String   @id @map("event_id")
+  type        String
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@map("processed_stripe_event")
+}
+
+model EmailVerificationCode {
+  id        String    @id @default(cuid())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String    @map("user_id")
+  code      String
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, usedAt])
+  @@map("email_verification_code")
+}
+
+model PendingEmailChange {
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String   @id @map("user_id")
+  newEmail  String   @map("new_email")
+  code      String
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("pending_email_change")
+}
+
+model UserSession {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String
+  userAgent String?
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@map("user_session")
+}
