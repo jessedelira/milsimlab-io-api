@@ -15,13 +15,16 @@ WORKDIR /app
 RUN apk add --no-cache openssl
 
 # package.json's `postinstall` runs `prisma generate`, so the schema must be
-# present before `npm ci`.
+# present before `npm ci`. tsconfig.json must ALSO be present first: the
+# prisma-client generator reads it to decide whether generated imports use
+# `.js` or `.ts` extensions. Without it the client emits `./enums.ts`-style
+# specifiers that plain `node` can't resolve at runtime.
 COPY package.json package-lock.json* ./
 COPY prisma ./prisma
+COPY tsconfig.json ./
 RUN npm ci
 
 # Now bring in source and build.
-COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
 
@@ -37,8 +40,11 @@ ENV NODE_ENV=production
 # Carry over only what's needed to actually run the server. We deliberately
 # do NOT re-install — node_modules from the builder already has the
 # generated Prisma client and is identical to what would be produced here.
+# prisma.config.ts holds the datasource URL (env DATABASE_URL) — `prisma
+# migrate deploy` reads it on boot, so it must be in the runtime image.
 COPY package.json package-lock.json* ./
 COPY prisma ./prisma
+COPY prisma.config.ts ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/generated ./generated
