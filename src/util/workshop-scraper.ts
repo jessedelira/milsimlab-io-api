@@ -199,7 +199,7 @@ function parseNextData(blob: unknown, modId: string): NormalizedMod {
       parsed.error.flatten(),
     )
     throw new AppError(
-      'Workshop payload changed shape — please report.',
+      'Workshop payload changed shape. Please report.',
       HTTP_STATUS.BAD_GATEWAY,
     )
   }
@@ -282,7 +282,7 @@ function parseSearchData(blob: unknown): SearchHit[] {
       parsed.error.flatten(),
     )
     throw new AppError(
-      'Workshop search payload changed shape — please report.',
+      'Workshop search payload changed shape. Please report.',
       HTTP_STATUS.BAD_GATEWAY,
     )
   }

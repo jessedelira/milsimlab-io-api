@@ -97,7 +97,7 @@ export async function confirmAsset(
   const exists = await objectExists(dto.storageKey)
   if (!exists) {
     throw new AppError(
-      'Upload did not complete — try again.',
+      'Upload did not complete. Try again.',
       HTTP_STATUS.BAD_REQUEST,
     )
   }

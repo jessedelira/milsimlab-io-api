@@ -2,7 +2,6 @@ import type { User } from '../../../generated/prisma/client.js'
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
-import { FREE_DAILY_LOOKUP_LIMIT, isPaidTier } from '../../util/plan.js'
 import {
   extractModId,
   fetchModFromWorkshop,
@@ -25,67 +24,8 @@ interface FailurePayload {
   message: string
 }
 
-/** YYYY-MM-DD in UTC. Stable across server timezones. */
-function todayUtc(): string {
-  return new Date().toISOString().slice(0, 10)
-}
-
-/**
- * Free users get FREE_DAILY_LOOKUP_LIMIT lookups per UTC day. Cache hits
- * DO count: the limit is on "lookups the user initiated" rather than on
- * upstream fetches — otherwise a single popular mod cached server-side
- * would let any free user lookup unlimited times, defeating the upsell.
- *
- * Throws 402 (with the friendly upgrade copy) when the user is out.
- * No-op for paid tiers.
- */
-async function enforceDailyLookupQuota(user: User): Promise<void> {
-  if (isPaidTier(user)) return
-
-  const today = todayUtc()
-  const quota = await prisma.workshopLookupQuota.findUnique({
-    where: { userId: user.id },
-  })
-  // Stale row (yesterday or older) means the count is effectively 0 today —
-  // we'll reset it on the post-success increment below.
-  if (quota && quota.day === today && quota.count >= FREE_DAILY_LOOKUP_LIMIT) {
-    throw new AppError(
-      `Free plan is limited to ${FREE_DAILY_LOOKUP_LIMIT} workshop lookups per day. Upgrade to Pro for unlimited.`,
-      HTTP_STATUS.PAYMENT_REQUIRED,
-    )
-  }
-}
-
-/**
- * Increment (or reset+initialize) the free-tier quota row after a
- * successful lookup. No-op for paid tiers. Run AFTER lookupMod returns
- * normally so we don't charge users for upstream failures.
- */
-async function recordLookup(user: User): Promise<void> {
-  if (isPaidTier(user)) return
-
-  const today = todayUtc()
-  // If the existing row is from a previous day, overwrite day+count atomically.
-  // If it's from today, increment. If no row exists, create at count=1.
-  const existing = await prisma.workshopLookupQuota.findUnique({
-    where: { userId: user.id },
-  })
-  if (existing && existing.day === today) {
-    await prisma.workshopLookupQuota.update({
-      where: { userId: user.id },
-      data: { count: { increment: 1 } },
-    })
-  } else {
-    await prisma.workshopLookupQuota.upsert({
-      where: { userId: user.id },
-      create: { userId: user.id, day: today, count: 1 },
-      update: { day: today, count: 1 },
-    })
-  }
-}
-
 export async function lookupMod(
-  user: User,
+  _user: User,
   modIdOrUrl: string,
 ): Promise<NormalizedMod> {
   const modId = extractModId(modIdOrUrl)
@@ -96,16 +36,9 @@ export async function lookupMod(
     )
   }
 
-  // Quota check BEFORE the cache — see comment on enforceDailyLookupQuota
-  // for why cache hits still count.
-  await enforceDailyLookupQuota(user)
-
-  const mod = await resolveMod(modId)
-  // Only count successful lookups against the daily quota. Failures
-  // (bad mod ID, 502 from upstream, cached failure replays) shouldn't
-  // burn a user's allotment.
-  await recordLookup(user)
-  return mod
+  // Access is gated at the route (requireFullAccess); there's no per-day
+  // lookup cap anymore — trial and subscribed users get unlimited lookups.
+  return resolveMod(modId)
 }
 
 /**
