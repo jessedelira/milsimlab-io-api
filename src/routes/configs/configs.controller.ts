@@ -2,13 +2,16 @@ import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
 
+import { requireFullAccess } from '../../middleware/require-full-access.middleware.js'
 import { requireUserSession } from '../../middleware/require-user-session.middleware.js'
 import { requireVerifiedEmail } from '../../middleware/require-verified-email.middleware.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
 import {
   createConfig,
   deleteConfig,
+  disableShareLink,
   duplicateConfig,
+  enableShareLink,
   getConfig,
   listConfigs,
   updateConfig,
@@ -101,5 +104,37 @@ configsRoute.post(
     const { id } = c.req.valid('param')
     const config = await duplicateConfig(user, id)
     return c.json({ config }, HTTP_STATUS.CREATED)
+  },
+)
+
+// Enable (or fetch) the public, read-only share link for this config's
+// operation guide. Owner-only, full access required. Viewing the link is
+// public — see routes/share.
+configsRoute.post(
+  '/:id/share',
+  requireUserSession,
+  requireVerifiedEmail,
+  requireFullAccess,
+  zValidator('param', idParam),
+  async (c) => {
+    const user = c.get('user')
+    const { id } = c.req.valid('param')
+    const shareToken = await enableShareLink(user, id)
+    return c.json({ shareToken })
+  },
+)
+
+// Revoke the public share link.
+configsRoute.delete(
+  '/:id/share',
+  requireUserSession,
+  requireVerifiedEmail,
+  requireFullAccess,
+  zValidator('param', idParam),
+  async (c) => {
+    const user = c.get('user')
+    const { id } = c.req.valid('param')
+    await disableShareLink(user, id)
+    return c.body(null, 204)
   },
 )

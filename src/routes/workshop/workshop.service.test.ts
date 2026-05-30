@@ -52,8 +52,9 @@ function makeUser(overrides: Partial<User> = {}): User {
     ...overrides,
   } as User
 }
+// lookupMod no longer enforces any per-user quota — access is gated at the
+// route (requireFullAccess). These tests just exercise validation/caching.
 const proUser = makeUser({ subscriptionTier: 'pro' })
-const freeUser = makeUser({ id: 'u_free', subscriptionTier: 'free' })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -240,119 +241,6 @@ describe('lookupMod — scenarios', () => {
   })
 })
 
-/* ===========================================================
- * Free-tier daily quota
- * =========================================================== */
-
-describe('lookupMod — free-tier daily quota', () => {
-  function today(): string {
-    return new Date().toISOString().slice(0, 10)
-  }
-
-  function arrangeFreshUpstream() {
-    prisma.workshopModCache.findUnique.mockResolvedValueOnce(null)
-    fetchMock.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      text: () => Promise.resolve(buildHtml(fixtureAsset())),
-    })
-  }
-
-  it('first lookup of the day succeeds and bumps the counter 0 → 1', async () => {
-    // No existing quota row.
-    prisma.workshopLookupQuota.findUnique.mockResolvedValue(null)
-    arrangeFreshUpstream()
-
-    const mod = await lookupMod(freeUser, '5965550F24A0C152')
-    expect(mod.id).toBe('5965550F24A0C152')
-    // First-time row creation goes through upsert with count=1.
-    expect(prisma.workshopLookupQuota.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { userId: freeUser.id },
-        create: expect.objectContaining({ day: today(), count: 1 }),
-      }),
-    )
-    expect(prisma.workshopLookupQuota.update).not.toHaveBeenCalled()
-  })
-
-  it('5th lookup of the day still succeeds and increments to 5', async () => {
-    prisma.workshopLookupQuota.findUnique.mockResolvedValue({
-      userId: freeUser.id,
-      day: today(),
-      count: 4,
-      updatedAt: new Date(),
-    })
-    arrangeFreshUpstream()
-
-    const mod = await lookupMod(freeUser, '5965550F24A0C152')
-    expect(mod.id).toBe('5965550F24A0C152')
-    expect(prisma.workshopLookupQuota.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { userId: freeUser.id },
-        data: { count: { increment: 1 } },
-      }),
-    )
-  })
-
-  it('6th lookup of the day rejects with 402 and the upgrade message', async () => {
-    prisma.workshopLookupQuota.findUnique.mockResolvedValue({
-      userId: freeUser.id,
-      day: today(),
-      count: 5,
-      updatedAt: new Date(),
-    })
-
-    await expect(
-      lookupMod(freeUser, '5965550F24A0C152'),
-    ).rejects.toMatchObject({
-      statusCode: 402,
-      message:
-        'Free plan is limited to 5 workshop lookups per day. Upgrade to Pro for unlimited.',
-    })
-    // Bailed before touching the cache or upstream.
-    expect(prisma.workshopModCache.findUnique).not.toHaveBeenCalled()
-    expect(fetchMock).not.toHaveBeenCalled()
-    // No counter mutation on a rejection.
-    expect(prisma.workshopLookupQuota.update).not.toHaveBeenCalled()
-    expect(prisma.workshopLookupQuota.upsert).not.toHaveBeenCalled()
-  })
-
-  it('pro user is unmetered — 100th lookup still goes through', async () => {
-    // Pro users should never even read the quota table.
-    arrangeFreshUpstream()
-    const mod = await lookupMod(proUser, '5965550F24A0C152')
-    expect(mod.id).toBe('5965550F24A0C152')
-    expect(prisma.workshopLookupQuota.findUnique).not.toHaveBeenCalled()
-    expect(prisma.workshopLookupQuota.update).not.toHaveBeenCalled()
-    expect(prisma.workshopLookupQuota.upsert).not.toHaveBeenCalled()
-  })
-
-  it('yesterday\'s row resets to today on the next lookup', async () => {
-    // Quota row from yesterday at the cap shouldn't carry over.
-    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000)
-      .toISOString()
-      .slice(0, 10)
-    prisma.workshopLookupQuota.findUnique.mockResolvedValue({
-      userId: freeUser.id,
-      day: yesterday,
-      count: 5,
-      updatedAt: new Date(),
-    })
-    arrangeFreshUpstream()
-
-    const mod = await lookupMod(freeUser, '5965550F24A0C152')
-    expect(mod.id).toBe('5965550F24A0C152')
-    // Stale row → overwritten via upsert.update with today + count=1.
-    expect(prisma.workshopLookupQuota.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { userId: freeUser.id },
-        update: { day: today(), count: 1 },
-        create: expect.objectContaining({ day: today(), count: 1 }),
-      }),
-    )
-    expect(prisma.workshopLookupQuota.update).not.toHaveBeenCalled()
-  })
-})
 
 /* ===========================================================
  * Helpers

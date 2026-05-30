@@ -9,6 +9,7 @@ import { sendVerificationCode } from '../../util/email.js'
 import { AppError } from '../../util/error-handler.js'
 import { hashPassword, verifyPassword } from '../../util/hashing.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
+import { TRIAL_DAYS } from '../../util/plan.js'
 import type { LoginUserDto } from './dto/login-user.dto.js'
 import type { RegisterUserDto } from './dto/register-user.dto.js'
 
@@ -31,11 +32,15 @@ export async function registerUser(registerUserDto: RegisterUserDto) {
   }
 
   const hashed = await hashPassword(registerUserDto.password)
+  // Every new account starts a 14-day, no-card full-access trial. When it
+  // lapses (and they haven't subscribed) the account drops to read-only.
+  const trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000)
   const createdUser = await prisma.user.create({
     data: {
       username: registerUserDto.username,
       email: registerUserDto.email,
       password: hashed,
+      trialEndsAt,
     },
   })
 

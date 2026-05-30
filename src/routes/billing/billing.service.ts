@@ -12,15 +12,12 @@ import {
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
+import { hasActiveSubscription } from '../../util/plan.js'
 import { stripe } from '../../util/stripe.js'
 
 /* ===========================================================
  * Public API
  * =========================================================== */
-
-// New paying users get a free trial — they're charged on day TRIAL_PERIOD_DAYS
-// unless they cancel before then. Bump this constant if you want to extend it.
-export const TRIAL_PERIOD_DAYS = 30
 
 export async function createCheckoutSession(
   user: User,
@@ -41,13 +38,9 @@ export async function createCheckoutSession(
     throw new AppError('User not found.', HTTP_STATUS.NOT_FOUND)
   }
 
-  // Block double-subscribing. Active or trialing on any paid tier → bounce
-  // to Customer Portal instead of creating a second Stripe Subscription.
-  if (
-    fresh.subscriptionTier !== 'free' &&
-    (fresh.subscriptionStatus === 'active' ||
-      fresh.subscriptionStatus === 'trialing')
-  ) {
+  // Block double-subscribing. Already paying → bounce to Customer Portal
+  // instead of creating a second Stripe Subscription.
+  if (hasActiveSubscription(fresh)) {
     throw new AppError(
       'You already have an active subscription. Use Manage subscription to change plans.',
       HTTP_STATUS.CONFLICT,
@@ -66,11 +59,8 @@ export async function createCheckoutSession(
     metadata: { userId: fresh.id, tier },
     subscription_data: {
       metadata: { userId: fresh.id, tier },
-      // 30-day free trial. Card is collected up-front per Stripe default —
-      // first charge happens on day 30 unless they cancel via Customer Portal.
-      // Status is 'trialing' during the trial; existing webhook code already
-      // treats trialing as paid (see isActive in applySubscription).
-      trial_period_days: TRIAL_PERIOD_DAYS,
+      // No Stripe trial: users already got a 14-day no-card trial in-app
+      // (see util/plan.ts). Checkout starts a paid subscription immediately.
     },
   })
 
@@ -86,7 +76,7 @@ export async function createCheckoutSession(
 export async function createPortalSession(user: User): Promise<string> {
   if (!user.stripeCustomerId) {
     throw new AppError(
-      'No active subscription — nothing to manage.',
+      'No active subscription. Nothing to manage.',
       HTTP_STATUS.BAD_REQUEST,
     )
   }

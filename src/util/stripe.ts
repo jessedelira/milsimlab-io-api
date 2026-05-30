@@ -16,7 +16,7 @@ export function stripe(): Stripe {
   const key = process.env.STRIPE_SECRET_KEY
   if (!key) {
     throw new Error(
-      'STRIPE_SECRET_KEY is not configured — billing endpoints disabled.',
+      'STRIPE_SECRET_KEY is not configured; billing endpoints disabled.',
     )
   }
   cached = new Stripe(key, { apiVersion: STRIPE_API_VERSION })

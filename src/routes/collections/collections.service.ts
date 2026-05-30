@@ -3,7 +3,7 @@ import type { Collection, User } from '../../../generated/prisma/client.js'
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
-import { isPaidTier } from '../../util/plan.js'
+import { hasFullAccess } from '../../util/plan.js'
 import type {
   CreateCollectionDto,
   InviteMemberDto,
@@ -53,10 +53,10 @@ function toSummary(c: Collection) {
  * Gating helpers
  * =========================================================== */
 
-function assertPro(user: User): void {
-  if (!isPaidTier(user)) {
+function assertCanUseCollections(user: User): void {
+  if (!hasFullAccess(user)) {
     throw new AppError(
-      'Collections are a Pro feature.',
+      'Your trial has ended. Subscribe to keep using collections.',
       HTTP_STATUS.PAYMENT_REQUIRED,
     )
   }
@@ -95,7 +95,7 @@ export async function assertCanEditCollection(
   user: User,
   collectionId: string,
 ): Promise<void> {
-  assertPro(user)
+  assertCanUseCollections(user)
   await loadCollectionForViewer(user, collectionId) // throws 404 if not member
 }
 
@@ -182,7 +182,7 @@ export async function getCollection(user: User, id: string) {
       username: owner.username,
       email: owner.email,
       addedAt: collection.createdAt,
-      canEdit: isPaidTier(owner),
+      canEdit: hasFullAccess(owner),
     })
   }
   for (const m of acceptedRows) {
@@ -191,7 +191,7 @@ export async function getCollection(user: User, id: string) {
       username: m.user.username,
       email: m.user.email,
       addedAt: m.acceptedAt ?? m.invitedAt,
-      canEdit: isPaidTier(m.user),
+      canEdit: hasFullAccess(m.user),
     })
   }
 
@@ -230,7 +230,7 @@ export async function getCollection(user: User, id: string) {
 }
 
 export async function createCollection(user: User, dto: CreateCollectionDto) {
-  assertPro(user)
+  assertCanUseCollections(user)
   const created = await prisma.collection.create({
     data: {
       ownerId: user.id,

@@ -15,6 +15,7 @@ import { billingRoute } from './routes/billing/billing.controller.js'
 import { collectionsRoute } from './routes/collections/collections.controller.js'
 import { configsRoute } from './routes/configs/configs.controller.js'
 import { healthRoute } from './routes/health/health.controller.js'
+import { shareRoute } from './routes/share/share.controller.js'
 import { userRoute } from './routes/user/user.controller.js'
 import { workshopRoute } from './routes/workshop/workshop.controller.js'
 import { errorHandler } from './util/error-handler.js'
@@ -38,6 +39,7 @@ const apiRoutes = [
   assetsRoute,
   workshopRoute,
   healthRoute,
+  shareRoute,
   accountDeletionRoute,
 ]
 

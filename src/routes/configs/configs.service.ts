@@ -1,14 +1,11 @@
+import { nanoid } from 'nanoid'
+
 import type { Config, User } from '../../../generated/prisma/client.js'
 
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
-import {
-  FREE_CONFIG_LIMIT,
-  isFeatureEnabled,
-  isFreeTier,
-  isPaidTier,
-} from '../../util/plan.js'
+import { hasFullAccess } from '../../util/plan.js'
 import type { CreateConfigDto } from './dto/create-config.dto.js'
 import type { UpdateConfigDto } from './dto/update-config.dto.js'
 
@@ -83,9 +80,9 @@ async function assertCanWriteToCollection(
   user: User,
   collectionId: string,
 ): Promise<void> {
-  if (!isPaidTier(user)) {
+  if (!hasFullAccess(user)) {
     throw new AppError(
-      'Adding configs to a collection is a Pro feature.',
+      'Your trial has ended. Subscribe to keep editing collection configs.',
       HTTP_STATUS.PAYMENT_REQUIRED,
     )
   }
@@ -98,12 +95,13 @@ async function assertCanWriteToCollection(
  * Gating helpers
  * =========================================================== */
 
-async function assertSlotAvailable(user: User): Promise<void> {
-  if (!isFreeTier(user)) return
-  const count = await prisma.config.count({ where: { userId: user.id } })
-  if (count >= FREE_CONFIG_LIMIT) {
+// Creating/duplicating a config requires full access (active trial or
+// subscription). Read-only accounts keep their existing configs but can't add
+// more. There is no per-account config cap anymore — the trial removed it.
+function assertCanCreate(user: User): void {
+  if (!hasFullAccess(user)) {
     throw new AppError(
-      `Free plan is limited to ${FREE_CONFIG_LIMIT} configs. Upgrade to Pro for unlimited.`,
+      'Your trial has ended. Subscribe to create more configs.',
       HTTP_STATUS.PAYMENT_REQUIRED,
     )
   }
@@ -111,9 +109,9 @@ async function assertSlotAvailable(user: User): Promise<void> {
 
 function assertCampaignGuideAllowed(user: User, value: string): void {
   if (value.trim() === '') return
-  if (!isFeatureEnabled(user, 'campaignGuide')) {
+  if (!hasFullAccess(user)) {
     throw new AppError(
-      'Campaign guide is a Pro feature.',
+      'Your trial has ended. Subscribe to edit the campaign guide.',
       HTTP_STATUS.PAYMENT_REQUIRED,
     )
   }
@@ -222,7 +220,43 @@ export async function getConfig(user: User, id: string) {
     detail.serverConfig = maskPasswords(detail.serverConfig) as never
   }
 
-  return { ...detail, knownScenarios, passwordsMasked: shouldMask }
+  // Only surface the share token to the config's owner (the one who can
+  // enable/disable it) — never to collection members viewing the config.
+  const isOwner = row.userId === user.id
+  const shareToken = isOwner ? row.shareToken : null
+
+  return {
+    ...detail,
+    knownScenarios,
+    passwordsMasked: shouldMask,
+    isOwner,
+    shareToken,
+  }
+}
+
+/**
+ * Enable the public, read-only share link for a config's operation guide and
+ * return its token. Owner-only; full access is enforced at the route.
+ * Idempotent — returns the existing token if one is already set.
+ */
+export async function enableShareLink(user: User, id: string): Promise<string> {
+  const row = await prisma.config.findUnique({ where: { id } })
+  if (!row || row.userId !== user.id) {
+    throw new AppError('Config not found.', HTTP_STATUS.NOT_FOUND)
+  }
+  if (row.shareToken) return row.shareToken
+  const token = nanoid()
+  await prisma.config.update({ where: { id }, data: { shareToken: token } })
+  return token
+}
+
+/** Revoke a config's public share link. Owner-only. */
+export async function disableShareLink(user: User, id: string): Promise<void> {
+  const row = await prisma.config.findUnique({ where: { id } })
+  if (!row || row.userId !== user.id) {
+    throw new AppError('Config not found.', HTTP_STATUS.NOT_FOUND)
+  }
+  await prisma.config.update({ where: { id }, data: { shareToken: null } })
 }
 
 /**
@@ -344,7 +378,7 @@ async function loadKnownScenarios(
 export async function createConfig(user: User, dto: CreateConfigDto) {
   // POST /api/configs always creates a PERSONAL config. Use the
   // collection-scoped endpoints to put one in a collection.
-  await assertSlotAvailable(user)
+  assertCanCreate(user)
   assertCampaignGuideAllowed(user, dto.campaignGuide)
 
   const derived = derive(dto.serverConfig)
@@ -416,11 +450,9 @@ export async function importIntoCollection(
   }
 
   // If the source has a campaign guide and we can't write one here, drop it
-  // — but Pro check already ran in assertCanWriteToCollection, so this is
-  // belt-and-suspenders.
-  const guide = isFeatureEnabled(user, 'campaignGuide')
-    ? source.campaignGuide
-    : ''
+  // — but the full-access check already ran in assertCanWriteToCollection, so
+  // this is belt-and-suspenders.
+  const guide = hasFullAccess(user) ? source.campaignGuide : ''
 
   const created = await prisma.config.create({
     data: {
@@ -452,7 +484,18 @@ export async function updateConfig(
   const existing = await prisma.config.findUnique({ where: { id } })
   if (!existing) throw new AppError('Config not found.', HTTP_STATUS.NOT_FOUND)
 
-  // For collection configs, any Pro member can edit. For personal configs,
+  // Read-only accounts (trial lapsed, no subscription) can view and export
+  // their configs but not edit them. (For collection configs this is also
+  // enforced via assertCanWriteToCollection below; checking here covers the
+  // personal-owner path.)
+  if (!hasFullAccess(user)) {
+    throw new AppError(
+      'Your trial has ended. Subscribe to keep editing configs.',
+      HTTP_STATUS.PAYMENT_REQUIRED,
+    )
+  }
+
+  // For collection configs, any full-access member can edit. For personal,
   // only the owner. The original userId is attribution only — non-owners
   // can edit a collection config without it being "their" config.
   let canSeePasswords = true
@@ -595,11 +638,9 @@ export async function duplicateConfig(user: User, id: string) {
 
   // Duplicates always land in the user's *personal* library — never auto-
   // copy into a collection (less surprising and avoids accidental sharing).
-  await assertSlotAvailable(user)
+  assertCanCreate(user)
 
-  const guide = isFeatureEnabled(user, 'campaignGuide')
-    ? source.campaignGuide
-    : ''
+  const guide = hasFullAccess(user) ? source.campaignGuide : ''
 
   // Security: a collection member who only saw "**********" via getConfig
   // must NOT walk away with a personal copy carrying the real plaintext

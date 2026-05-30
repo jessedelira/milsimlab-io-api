@@ -24,7 +24,7 @@ export async function sendVerificationCode(
     '',
     "This code expires in 15 minutes. If you didn't sign up for MilSimLab, you can safely ignore this email.",
     '',
-    '— MilSimLab',
+    'MilSimLab',
   ].join('\n')
 
   const resend = client()
