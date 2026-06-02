@@ -45,6 +45,8 @@ export async function sendVerificationCode(
 
   if (result.error) {
     console.error('[email] Resend error', result.error)
-    throw new Error(`Failed to send verification email: ${result.error.message}`)
+    throw new Error(
+      `Failed to send verification email: ${result.error.message}`,
+    )
   }
 }

@@ -12,25 +12,14 @@ vi.mock('../../db/prisma.js', () => ({
       deleteMany: vi.fn(),
       delete: vi.fn(),
     },
-    collection: {
-      findUnique: vi.fn(),
-    },
-    collectionMember: {
-      findUnique: vi.fn(),
-    },
-    workshopModCache: {
-      findMany: vi.fn().mockResolvedValue([]),
-    },
+    collection: { findUnique: vi.fn() },
+    collectionMember: { findUnique: vi.fn() },
+    workshopModCache: { findMany: vi.fn().mockResolvedValue([]) },
   },
 }))
 
-const {
-  createConfig,
-  deleteConfig,
-  duplicateConfig,
-  getConfig,
-  updateConfig,
-} = await import('./configs.service.js')
+const { createConfig, deleteConfig, duplicateConfig, getConfig, updateConfig } =
+  await import('./configs.service.js')
 const { prisma } = (await import('../../db/prisma.js')) as unknown as {
   prisma: {
     config: {
@@ -96,9 +85,9 @@ describe('createConfig — access gating', () => {
 describe('duplicateConfig — access gating', () => {
   it('rejects duplication for a read-only user with 402', async () => {
     prisma.config.findUnique.mockResolvedValueOnce(makeConfigRow())
-    await expect(
-      duplicateConfig(readOnlyUser(), 'c_1'),
-    ).rejects.toMatchObject({ statusCode: 402 })
+    await expect(duplicateConfig(readOnlyUser(), 'c_1')).rejects.toMatchObject({
+      statusCode: 402,
+    })
   })
 })
 
@@ -211,9 +200,11 @@ describe('password masking', () => {
       rcon: { password: 'rconsecret' },
     } as never
     prisma.config.findUnique.mockResolvedValueOnce(sharedRow)
-    ;(prisma as unknown as {
-      collection: { findUnique: ReturnType<typeof vi.fn> }
-    }).collection.findUnique.mockResolvedValueOnce({
+    ;(
+      prisma as unknown as {
+        collection: { findUnique: ReturnType<typeof vi.fn> }
+      }
+    ).collection.findUnique.mockResolvedValueOnce({
       id: 'col_1',
       ownerId: 'u_owner',
     } as never)
@@ -309,15 +300,17 @@ describe('deleteConfig — collection owner override', () => {
     sharedRow.userId = 'u_creator' // someone else created it
     sharedRow.collectionId = 'col_1'
     prisma.config.findUnique.mockResolvedValueOnce(sharedRow)
-    ;(prisma as unknown as {
-      collection: { findUnique: ReturnType<typeof vi.fn> }
-    }).collection.findUnique.mockResolvedValueOnce({
+    ;(
+      prisma as unknown as {
+        collection: { findUnique: ReturnType<typeof vi.fn> }
+      }
+    ).collection.findUnique.mockResolvedValueOnce({
       id: 'col_1',
       ownerId: 'u_owner',
     } as never)
-    ;(prisma.config as unknown as {
-      delete: ReturnType<typeof vi.fn>
-    }).delete.mockResolvedValueOnce(sharedRow as never)
+    ;(
+      prisma.config as unknown as { delete: ReturnType<typeof vi.fn> }
+    ).delete.mockResolvedValueOnce(sharedRow as never)
 
     await expect(
       deleteConfig(makeUser({ id: 'u_owner' }), 'c_1'),

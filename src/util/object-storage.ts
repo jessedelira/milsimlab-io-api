@@ -69,10 +69,7 @@ export async function signUploadUrl(
     // payload so PUTs that don't match are rejected at the bucket.
     unhoistableHeaders: new Set(['content-type', 'content-length']),
   })
-  return {
-    url,
-    expiresAt: new Date(Date.now() + UPLOAD_TTL_SECONDS * 1000),
-  }
+  return { url, expiresAt: new Date(Date.now() + UPLOAD_TTL_SECONDS * 1000) }
 }
 
 export async function signViewUrl(key: string): Promise<string> {

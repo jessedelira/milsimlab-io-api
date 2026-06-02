@@ -48,11 +48,7 @@ export async function registerUser(registerUserDto: RegisterUserDto) {
   // roll back the account — the user can resend from /verify-email.
   try {
     const code = await createVerificationCode(createdUser.id)
-    await sendVerificationCode(
-      createdUser.email,
-      code,
-      createdUser.username,
-    )
+    await sendVerificationCode(createdUser.email, code, createdUser.username)
   } catch (err) {
     console.error('[register] verification email failed', err)
   }

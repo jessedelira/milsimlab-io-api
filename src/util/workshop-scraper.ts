@@ -157,9 +157,7 @@ const AssetSchema = z
     ratingCount: z.number().nullish(),
     subscriberCount: z.number().nullish(),
     license: z.string().nullish(),
-    tags: z
-      .array(z.object({ name: z.string() }).passthrough())
-      .nullish(),
+    tags: z.array(z.object({ name: z.string() }).passthrough()).nullish(),
     previews: z.array(PreviewSchema).nullish(),
     screenshots: z.array(PreviewSchema).nullish(),
     scenarios: z
@@ -184,9 +182,7 @@ const NextDataSchema = z.object({
       asset: AssetSchema,
       // Downloads live at pageProps level (not on the asset). Optional in case
       // Bohemia ever changes the shape — we fall back to 0.
-      getAssetDownloadTotal: z
-        .object({ total: z.number() })
-        .nullish(),
+      getAssetDownloadTotal: z.object({ total: z.number() }).nullish(),
     }),
   }),
 })
@@ -253,10 +249,7 @@ const SearchRowSchema = z
     id: z.string(),
     name: z.string(),
     summary: z.string().nullish(),
-    author: z
-      .object({ username: z.string() })
-      .passthrough()
-      .nullish(),
+    author: z.object({ username: z.string() }).passthrough().nullish(),
     currentVersionNumber: z.string().nullish(),
     averageRating: z.number().nullish(),
     subscriberCount: z.number().nullish(),
@@ -267,9 +260,7 @@ const SearchRowSchema = z
 const SearchDataSchema = z.object({
   props: z.object({
     pageProps: z.object({
-      assets: z.object({
-        rows: z.array(SearchRowSchema),
-      }),
+      assets: z.object({ rows: z.array(SearchRowSchema) }),
     }),
   }),
 })

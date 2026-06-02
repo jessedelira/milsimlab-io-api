@@ -71,7 +71,7 @@ This runs `prisma migrate dev`, which diffs `schema.prisma` against your local D
 **Apply pending migrations:**
 
 - **Local dev:** `npm run migrate:dev` — applies anything new, prompts to reset on drift.
-- **Prod:** `npm run migrate:deploy` — applies pending migrations only, never generates new ones, never prompts. Also re-runs the seed. Run this once per deploy *before* the new server boots.
+- **Prod:** `npm run migrate:deploy` — applies pending migrations only, never generates new ones, never prompts. Also re-runs the seed. Run this once per deploy _before_ the new server boots.
 
 Never edit a migration that has already been applied to prod — write a new one instead.
 

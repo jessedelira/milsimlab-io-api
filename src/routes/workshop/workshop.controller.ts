@@ -4,14 +4,8 @@ import { Hono } from 'hono'
 import { requireFullAccess } from '../../middleware/require-full-access.middleware.js'
 import { requireUserSession } from '../../middleware/require-user-session.middleware.js'
 import { requireVerifiedEmail } from '../../middleware/require-verified-email.middleware.js'
-import {
-  type LookupModDto,
-  LookupModSchema,
-} from './dto/lookup.dto.js'
-import {
-  type SearchModsDto,
-  SearchModsSchema,
-} from './dto/search.dto.js'
+import { type LookupModDto, LookupModSchema } from './dto/lookup.dto.js'
+import { type SearchModsDto, SearchModsSchema } from './dto/search.dto.js'
 import { lookupMod, searchMods } from './workshop.service.js'
 
 export const workshopRoute = new Hono().basePath('workshop')

@@ -136,7 +136,10 @@ export async function changePassword(
 ): Promise<void> {
   const valid = await verifyPassword(currentUser.password, dto.currentPassword)
   if (!valid) {
-    throw new AppError('Current password is incorrect.', HTTP_STATUS.UNAUTHORIZED)
+    throw new AppError(
+      'Current password is incorrect.',
+      HTTP_STATUS.UNAUTHORIZED,
+    )
   }
   if (dto.newPassword === dto.currentPassword) {
     throw new AppError(

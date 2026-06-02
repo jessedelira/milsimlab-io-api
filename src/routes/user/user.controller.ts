@@ -28,11 +28,7 @@ userRoute.get(
 
     const user = await getUserById(currentUser, userId)
 
-    return c.json({
-      id: user.id,
-      username: user.username,
-      email: user.email,
-    })
+    return c.json({ id: user.id, username: user.username, email: user.email })
   },
 )
 

@@ -1,7 +1,7 @@
-import { Prisma } from '../../../generated/prisma/client.js'
-import type { User } from '../../../generated/prisma/client.js'
 import type Stripe from 'stripe'
 
+import { Prisma } from '../../../generated/prisma/client.js'
+import type { User } from '../../../generated/prisma/client.js'
 import {
   APP_URL,
   stripePriceId,

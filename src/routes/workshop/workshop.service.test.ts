@@ -1,16 +1,11 @@
-import type { User } from '../../../generated/prisma/client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { User } from '../../../generated/prisma/client.js'
 
 vi.mock('../../db/prisma.js', () => ({
   prisma: {
-    workshopModCache: {
-      findUnique: vi.fn(),
-      upsert: vi.fn(),
-    },
-    workshopSearchCache: {
-      findUnique: vi.fn(),
-      upsert: vi.fn(),
-    },
+    workshopModCache: { findUnique: vi.fn(), upsert: vi.fn() },
+    workshopSearchCache: { findUnique: vi.fn(), upsert: vi.fn() },
     workshopLookupQuota: {
       findUnique: vi.fn(),
       update: vi.fn(),
@@ -46,11 +41,7 @@ vi.stubGlobal('fetch', fetchMock)
 // entirely so those tests can ignore quota mocks. Tests that DO care about
 // quota build their own free/pro user inline.
 function makeUser(overrides: Partial<User> = {}): User {
-  return {
-    id: 'u_test',
-    subscriptionTier: 'pro',
-    ...overrides,
-  } as User
+  return { id: 'u_test', subscriptionTier: 'pro', ...overrides } as User
 }
 // lookupMod no longer enforces any per-user quota — access is gated at the
 // route (requireFullAccess). These tests just exercise validation/caching.
@@ -241,7 +232,6 @@ describe('lookupMod — scenarios', () => {
   })
 })
 
-
 /* ===========================================================
  * Helpers
  * =========================================================== */
@@ -261,10 +251,13 @@ describe('searchMods', () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
       status: 200,
-      text: () => Promise.resolve(buildSearchHtml([
-        { id: 'ABC', name: 'Big Mod', subscriberCount: 1000 },
-        { id: 'DEF', name: 'Smaller', subscriberCount: 5 },
-      ])),
+      text: () =>
+        Promise.resolve(
+          buildSearchHtml([
+            { id: 'ABC', name: 'Big Mod', subscriberCount: 1000 },
+            { id: 'DEF', name: 'Smaller', subscriberCount: 5 },
+          ]),
+        ),
     })
     const hits = await searchMods('mod')
     expect(hits).toHaveLength(2)

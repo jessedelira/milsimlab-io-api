@@ -1,7 +1,6 @@
 import { nanoid } from 'nanoid'
 
 import type { Config, User } from '../../../generated/prisma/client.js'
-
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
@@ -187,7 +186,10 @@ export async function getConfig(user: User, id: string) {
     if (collection.ownerId !== user.id) {
       const membership = await prisma.collectionMember.findUnique({
         where: {
-          collectionId_userId: { collectionId: row.collectionId, userId: user.id },
+          collectionId_userId: {
+            collectionId: row.collectionId,
+            userId: user.id,
+          },
         },
       })
       if (!membership) {
@@ -213,8 +215,7 @@ export async function getConfig(user: User, id: string) {
   // Password masking: for collection configs, only the COLLECTION OWNER sees
   // the real passwords. Members (even Pro editors) see "**********". Personal
   // configs are unaffected — the creator is always allowed to see them.
-  const shouldMask =
-    row.collectionId !== null && collectionOwnerId !== user.id
+  const shouldMask = row.collectionId !== null && collectionOwnerId !== user.id
   const detail = toDetail(row)
   if (shouldMask) {
     detail.serverConfig = maskPasswords(detail.serverConfig) as never
@@ -270,7 +271,10 @@ function maskPasswords(serverConfig: unknown): unknown {
   if (!serverConfig || typeof serverConfig !== 'object') return serverConfig
   // Deep-clone via JSON so callers can't accidentally see the unmasked
   // version through a shared reference.
-  const clone = JSON.parse(JSON.stringify(serverConfig)) as Record<string, unknown>
+  const clone = JSON.parse(JSON.stringify(serverConfig)) as Record<
+    string,
+    unknown
+  >
   const game = clone['game'] as Record<string, unknown> | undefined
   if (game) {
     if (typeof game['password'] === 'string' && game['password'] !== '') {
@@ -301,7 +305,10 @@ function maskPasswords(serverConfig: unknown): unknown {
  */
 function stripSensitiveFields(serverConfig: unknown): unknown {
   if (!serverConfig || typeof serverConfig !== 'object') return serverConfig
-  const clone = JSON.parse(JSON.stringify(serverConfig)) as Record<string, unknown>
+  const clone = JSON.parse(JSON.stringify(serverConfig)) as Record<
+    string,
+    unknown
+  >
   const game = clone['game'] as Record<string, unknown> | undefined
   if (game) {
     if (typeof game['password'] === 'string') game['password'] = ''
@@ -357,8 +364,9 @@ async function loadKnownScenarios(
       }>
     }
     const scenarios = (payload.scenarios ?? [])
-      .filter((s): s is { name: string; gameId: string; gameMode?: string | null } =>
-        typeof s.name === 'string' && typeof s.gameId === 'string',
+      .filter(
+        (s): s is { name: string; gameId: string; gameMode?: string | null } =>
+          typeof s.name === 'string' && typeof s.gameId === 'string',
       )
       .map((s) => ({
         name: s.name,
