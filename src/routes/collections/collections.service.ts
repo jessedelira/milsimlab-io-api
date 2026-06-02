@@ -1,5 +1,4 @@
 import type { Collection, User } from '../../../generated/prisma/client.js'
-
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
@@ -71,9 +70,7 @@ async function loadCollectionForViewer(
   user: User,
   id: string,
 ): Promise<Collection> {
-  const collection = await prisma.collection.findUnique({
-    where: { id },
-  })
+  const collection = await prisma.collection.findUnique({ where: { id } })
   if (!collection) {
     throw new AppError('Collection not found.', HTTP_STATUS.NOT_FOUND)
   }
@@ -111,10 +108,7 @@ export async function listCollections(user: User) {
       orderBy: { updatedAt: 'desc' },
       include: {
         _count: {
-          select: {
-            configs: true,
-            members: { where: { status: 'accepted' } },
-          },
+          select: { configs: true, members: { where: { status: 'accepted' } } },
         },
       },
     }),
@@ -172,7 +166,9 @@ export async function getCollection(user: User, id: string) {
   const acceptedRows = allMembers.filter((m) => m.status === 'accepted')
   const pendingRows = allMembers.filter((m) => m.status === 'pending')
 
-  const owner = await prisma.user.findUnique({ where: { id: collection.ownerId } })
+  const owner = await prisma.user.findUnique({
+    where: { id: collection.ownerId },
+  })
 
   const members: MemberSummary[] = []
   // Owner is implicit; surface them as the first member.
@@ -222,7 +218,8 @@ export async function getCollection(user: User, id: string) {
 
   return {
     ...toSummary(collection),
-    role: collection.ownerId === user.id ? ('owner' as const) : ('member' as const),
+    role:
+      collection.ownerId === user.id ? ('owner' as const) : ('member' as const),
     members,
     pendingInvites,
     configs,
@@ -232,11 +229,7 @@ export async function getCollection(user: User, id: string) {
 export async function createCollection(user: User, dto: CreateCollectionDto) {
   assertCanUseCollections(user)
   const created = await prisma.collection.create({
-    data: {
-      ownerId: user.id,
-      name: dto.name,
-      description: dto.description,
-    },
+    data: { ownerId: user.id, name: dto.name, description: dto.description },
   })
   return toSummary(created)
 }
@@ -286,19 +279,11 @@ export async function inviteMember(
   // Prisma needs a case-insensitive collation set up — exact match is fine.
   const needle = dto.username.trim()
   if (needle.includes('@')) {
-    throw new AppError(
-      'Use a username, not an email.',
-      HTTP_STATUS.BAD_REQUEST,
-    )
+    throw new AppError('Use a username, not an email.', HTTP_STATUS.BAD_REQUEST)
   }
-  const target = await prisma.user.findFirst({
-    where: { username: needle },
-  })
+  const target = await prisma.user.findFirst({ where: { username: needle } })
   if (!target) {
-    throw new AppError(
-      'No user with that username.',
-      HTTP_STATUS.NOT_FOUND,
-    )
+    throw new AppError('No user with that username.', HTTP_STATUS.NOT_FOUND)
   }
   if (target.id === user.id) {
     throw new AppError(
@@ -335,9 +320,7 @@ export async function inviteMember(
 export async function listPendingInvitations(user: User) {
   const rows = await prisma.collectionMember.findMany({
     where: { userId: user.id, status: 'pending' },
-    include: {
-      collection: { include: { owner: true } },
-    },
+    include: { collection: { include: { owner: true } } },
     orderBy: { invitedAt: 'desc' },
   })
   return rows.map((r) => ({

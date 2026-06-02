@@ -31,7 +31,7 @@ export async function lookupMod(
   const modId = extractModId(modIdOrUrl)
   if (!modId) {
     throw new AppError(
-      'That doesn\'t look like a workshop mod ID. Expected a 16-character hex string or a workshop URL.',
+      "That doesn't look like a workshop mod ID. Expected a 16-character hex string or a workshop URL.",
       HTTP_STATUS.BAD_REQUEST,
     )
   }
@@ -47,9 +47,7 @@ export async function lookupMod(
  * upstream/cache failure.
  */
 async function resolveMod(modId: string): Promise<NormalizedMod> {
-  const cached = await prisma.workshopModCache.findUnique({
-    where: { modId },
-  })
+  const cached = await prisma.workshopModCache.findUnique({ where: { modId } })
 
   if (cached) {
     const age = Date.now() - cached.fetchedAt.getTime()
@@ -86,11 +84,7 @@ async function resolveMod(modId: string): Promise<NormalizedMod> {
     const mod = await fetchModFromWorkshop(modId)
     await prisma.workshopModCache.upsert({
       where: { modId },
-      create: {
-        modId,
-        payload: mod as never,
-        upstreamOk: true,
-      },
+      create: { modId, payload: mod as never, upstreamOk: true },
       update: {
         payload: mod as never,
         upstreamOk: true,

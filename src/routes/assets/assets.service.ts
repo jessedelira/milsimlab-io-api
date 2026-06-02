@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
 import type { User } from '../../../generated/prisma/client.js'
-
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
@@ -15,10 +14,7 @@ import {
   assertCanViewConfig,
   assertCanWriteConfig,
 } from '../configs/configs.service.js'
-import type {
-  ConfirmAssetDto,
-  UploadUrlDto,
-} from './dto/upload-url.dto.js'
+import type { ConfirmAssetDto, UploadUrlDto } from './dto/upload-url.dto.js'
 
 const PER_CONFIG_BYTE_LIMIT = 50 * 1024 * 1024 // 50 MB across all assets
 
@@ -27,11 +23,12 @@ function slugify(filename: string): string {
   const lastDot = filename.lastIndexOf('.')
   const stem = lastDot > 0 ? filename.slice(0, lastDot) : filename
   const ext = lastDot > 0 ? filename.slice(lastDot) : ''
-  const safeStem = stem
-    .toLowerCase()
-    .replace(/[^a-z0-9-_]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80) || 'file'
+  const safeStem =
+    stem
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 80) || 'file'
   return `${safeStem}${ext.toLowerCase()}`
 }
 

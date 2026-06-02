@@ -1,5 +1,5 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type Stripe from 'stripe'
+import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 import { Prisma } from '../../../generated/prisma/client.js'
 
@@ -7,11 +7,7 @@ import { Prisma } from '../../../generated/prisma/client.js'
 // .mockResolvedValueOnce / .mockRejectedValueOnce.
 vi.mock('../../db/prisma.js', () => ({
   prisma: {
-    user: {
-      findUnique: vi.fn(),
-      update: vi.fn(),
-      updateMany: vi.fn(),
-    },
+    user: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     processedStripeEvent: { create: vi.fn() },
   },
 }))
@@ -42,9 +38,8 @@ vi.mock('../../config/stripe.config.js', async (importOriginal) => {
 })
 
 // Import AFTER mocks so the mocked modules are bound.
-const { createCheckoutSession, handleWebhookEvent } = await import(
-  './billing.service.js'
-)
+const { createCheckoutSession, handleWebhookEvent } =
+  await import('./billing.service.js')
 const { prisma } = (await import('../../db/prisma.js')) as unknown as {
   prisma: {
     user: {
@@ -73,9 +68,7 @@ describe('handleWebhookEvent — idempotency', () => {
     await handleWebhookEvent({
       id: 'evt_1',
       type: 'invoice.payment_failed',
-      data: {
-        object: { customer: 'cus_x', id: 'in_x', amount_due: 999 },
-      },
+      data: { object: { customer: 'cus_x', id: 'in_x', amount_due: 999 } },
     } as unknown as Stripe.Event)
 
     expect(prisma.processedStripeEvent.create).toHaveBeenCalledWith({
@@ -137,9 +130,7 @@ describe('createCheckoutSession — duplicate-subscription guard', () => {
 
     await expect(
       createCheckoutSession(
-        makeUser({ id: 'u_1' }) as Parameters<
-          typeof createCheckoutSession
-        >[0],
+        makeUser({ id: 'u_1' }) as Parameters<typeof createCheckoutSession>[0],
         'pro',
       ),
     ).rejects.toMatchObject({ statusCode: 409 })

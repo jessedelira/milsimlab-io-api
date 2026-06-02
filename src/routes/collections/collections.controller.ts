@@ -39,9 +39,7 @@ const memberParam = z.object({
   id: z.string().min(1),
   userId: z.string().min(1),
 })
-const ImportConfigSchema = z.object({
-  sourceConfigId: z.string().min(1),
-})
+const ImportConfigSchema = z.object({ sourceConfigId: z.string().min(1) })
 
 export const collectionsRoute = new Hono().basePath('collections')
 

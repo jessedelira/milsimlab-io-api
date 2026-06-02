@@ -29,16 +29,11 @@ const idParam = z.object({ id: z.string().min(1) })
 
 export const configsRoute = new Hono().basePath('configs')
 
-configsRoute.get(
-  '/',
-  requireUserSession,
-  requireVerifiedEmail,
-  async (c) => {
-    const user = c.get('user')
-    const rows = await listConfigs(user)
-    return c.json({ configs: rows })
-  },
-)
+configsRoute.get('/', requireUserSession, requireVerifiedEmail, async (c) => {
+  const user = c.get('user')
+  const rows = await listConfigs(user)
+  return c.json({ configs: rows })
+})
 
 configsRoute.get(
   '/:id',

@@ -2,18 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../db/prisma.js', () => ({
   prisma: {
-    user: {
-      findUnique: vi.fn(),
-      update: vi.fn(),
-    },
+    user: { findUnique: vi.fn(), update: vi.fn() },
     pendingEmailChange: {
       findUnique: vi.fn(),
       upsert: vi.fn(),
       delete: vi.fn(),
     },
-    userSession: {
-      deleteMany: vi.fn(),
-    },
+    userSession: { deleteMany: vi.fn() },
     $transaction: vi.fn(),
   },
 }))
@@ -25,11 +20,7 @@ vi.mock('../../util/email.js', () => ({
 vi.mock('../../util/hashing.js')
 
 const userService = await import('./user.service.js')
-const {
-  changePassword,
-  confirmEmailChange,
-  requestEmailChange,
-} = userService
+const { changePassword, confirmEmailChange, requestEmailChange } = userService
 const { prisma } = (await import('../../db/prisma.js')) as unknown as {
   prisma: {
     user: {
@@ -41,21 +32,18 @@ const { prisma } = (await import('../../db/prisma.js')) as unknown as {
       upsert: ReturnType<typeof vi.fn>
       delete: ReturnType<typeof vi.fn>
     }
-    userSession: {
-      deleteMany: ReturnType<typeof vi.fn>
-    }
+    userSession: { deleteMany: ReturnType<typeof vi.fn> }
     $transaction: ReturnType<typeof vi.fn>
   }
 }
 const { sendVerificationCode } = (await import('../../util/email.js')) as {
   sendVerificationCode: ReturnType<typeof vi.fn>
 }
-const { hashPassword, verifyPassword } = (await import(
-  '../../util/hashing.js'
-)) as {
-  hashPassword: ReturnType<typeof vi.fn>
-  verifyPassword: ReturnType<typeof vi.fn>
-}
+const { hashPassword, verifyPassword } =
+  (await import('../../util/hashing.js')) as {
+    hashPassword: ReturnType<typeof vi.fn>
+    verifyPassword: ReturnType<typeof vi.fn>
+  }
 
 beforeEach(() => {
   vi.clearAllMocks()
