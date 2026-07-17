@@ -3,11 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../db/prisma.js', () => ({
   prisma: { workshopModCache: { findMany: vi.fn() } },
 }))
+vi.mock('../workshop/workshop.service.js', () => ({ resolveMod: vi.fn() }))
 
 const { lookupServer, searchServers } = await import('./servers.service.js')
 const { prisma } = (await import('../../db/prisma.js')) as unknown as {
   prisma: { workshopModCache: { findMany: ReturnType<typeof vi.fn> } }
 }
+const { resolveMod } =
+  (await import('../workshop/workshop.service.js')) as unknown as {
+    resolveMod: ReturnType<typeof vi.fn>
+  }
 
 const fetchMock = vi.fn()
 vi.stubGlobal('fetch', fetchMock)
@@ -62,6 +67,7 @@ function bmResponse(servers: FixtureServer[]) {
 beforeEach(() => {
   vi.clearAllMocks()
   prisma.workshopModCache.findMany.mockResolvedValue([])
+  resolveMod.mockResolvedValue({ scenarios: [] })
 })
 
 describe('lookupServer — matching', () => {
@@ -212,8 +218,9 @@ describe('lookupServer — scenarioId resolution', () => {
     const result = await lookupServer(ip, 2001)
     expect(result.scenarioId).toBe('{AAAA1111BBBB2222}Missions/BHD.conf')
     expect(prisma.workshopModCache.findMany).toHaveBeenCalledWith({
-      where: { modId: { in: ['69AD1ECD4F8842A8'] }, upstreamOk: true },
+      where: { modId: { in: ['69AD1ECD4F8842A8'] } },
     })
+    expect(resolveMod).not.toHaveBeenCalled()
   })
 
   it('returns null scenarioId when the name matches nothing', async () => {
@@ -231,6 +238,94 @@ describe('lookupServer — scenarioId resolution', () => {
     const result = await lookupServer(ip, 2001)
     expect(result.scenarioId).toBeNull()
     expect(result.scenarioName).toBe('Some Custom Mission')
+  })
+
+  it('fetches uncached mods from the workshop on a cache miss', async () => {
+    const ip = freshIp()
+    fetchMock.mockResolvedValueOnce(
+      bmResponse([
+        {
+          ip,
+          port: 2001,
+          scenarioName: 'Game Master - Mogadishu',
+          mods: [{ modId: '5F1D02080409E128', name: 'Mogadishu' }],
+        },
+      ]),
+    )
+    resolveMod.mockResolvedValueOnce({
+      scenarios: [
+        {
+          name: 'Game Master - Mogadishu',
+          gameId: '{7E75C79A9087A4B3}Missions/GameMaster_MOG.conf',
+        },
+      ],
+    })
+    const result = await lookupServer(ip, 2001)
+    expect(result.scenarioId).toBe(
+      '{7E75C79A9087A4B3}Missions/GameMaster_MOG.conf',
+    )
+    expect(resolveMod).toHaveBeenCalledWith('5F1D02080409E128')
+  })
+
+  it('fetches name-similar mods first and stops at the first match', async () => {
+    const ip = freshIp()
+    fetchMock.mockResolvedValueOnce(
+      bmResponse([
+        {
+          ip,
+          port: 2001,
+          scenarioName: 'Game Master - Mogadishu',
+          mods: [
+            { modId: 'AAAAAAAAAAAAAAA1', name: 'RIS Lasers' },
+            { modId: 'AAAAAAAAAAAAAAA2', name: 'Mogadishu' },
+            { modId: 'AAAAAAAAAAAAAAA3', name: 'Better Sounds' },
+          ],
+        },
+      ]),
+    )
+    resolveMod.mockResolvedValueOnce({
+      scenarios: [
+        {
+          name: 'Game Master - Mogadishu',
+          gameId: '{7E75C79A9087A4B3}Missions/GameMaster_MOG.conf',
+        },
+      ],
+    })
+    const result = await lookupServer(ip, 2001)
+    expect(result.scenarioId).toBe(
+      '{7E75C79A9087A4B3}Missions/GameMaster_MOG.conf',
+    )
+    expect(resolveMod).toHaveBeenCalledTimes(1)
+    expect(resolveMod).toHaveBeenCalledWith('AAAAAAAAAAAAAAA2')
+  })
+
+  it('skips mods already in the cache and survives fetch failures', async () => {
+    const ip = freshIp()
+    fetchMock.mockResolvedValueOnce(
+      bmResponse([
+        {
+          ip,
+          port: 2001,
+          scenarioName: 'Custom Op',
+          mods: [
+            { modId: 'BBBBBBBBBBBBBBB1', name: 'Cached Already' },
+            { modId: 'BBBBBBBBBBBBBBB2', name: 'Broken Mod' },
+          ],
+        },
+      ]),
+    )
+    prisma.workshopModCache.findMany.mockResolvedValueOnce([
+      {
+        modId: 'BBBBBBBBBBBBBBB1',
+        upstreamOk: true,
+        payload: { scenarios: [] },
+      },
+    ])
+    resolveMod.mockRejectedValueOnce(new Error('workshop down'))
+    const result = await lookupServer(ip, 2001)
+    expect(result.scenarioId).toBeNull()
+    expect(resolveMod).toHaveBeenCalledTimes(1)
+    expect(resolveMod).toHaveBeenCalledWith('BBBBBBBBBBBBBBB2')
   })
 })
 
