@@ -45,8 +45,11 @@ export async function lookupMod(
  * The cache-aware resolution path, factored out of lookupMod() so the
  * quota increment only fires on a successful return. Throws on any
  * upstream/cache failure.
+ *
+ * Exported for the live-server scenario resolver, which fetches a
+ * server's mods on a cache miss to find the scenario's real gameId.
  */
-async function resolveMod(modId: string): Promise<NormalizedMod> {
+export async function resolveMod(modId: string): Promise<NormalizedMod> {
   const cached = await prisma.workshopModCache.findUnique({ where: { modId } })
 
   if (cached) {
