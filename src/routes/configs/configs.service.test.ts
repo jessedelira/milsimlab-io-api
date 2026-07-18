@@ -15,6 +15,10 @@ vi.mock('../../db/prisma.js', () => ({
     collection: { findUnique: vi.fn() },
     collectionMember: { findUnique: vi.fn() },
     workshopModCache: { findMany: vi.fn().mockResolvedValue([]) },
+    configRevision: {
+      create: vi.fn().mockResolvedValue({}),
+      findMany: vi.fn().mockResolvedValue([]),
+    },
   },
 }))
 

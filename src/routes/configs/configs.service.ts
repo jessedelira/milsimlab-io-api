@@ -5,6 +5,7 @@ import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
 import { hasFullAccess } from '../../util/plan.js'
+import { diffConfigChanges } from './config-diff.js'
 import type { CreateConfigDto } from './dto/create-config.dto.js'
 import type { UpdateConfigDto } from './dto/update-config.dto.js'
 
@@ -403,6 +404,7 @@ export async function createConfig(user: User, dto: CreateConfigDto) {
       ...derived,
     },
   })
+  await recordRevision(created.id, user.id, ['Created config'])
   return toDetail(created)
 }
 
@@ -432,6 +434,7 @@ export async function createConfigInCollection(
       ...derived,
     },
   })
+  await recordRevision(created.id, user.id, ['Created config'])
   return toDetail(created)
 }
 
@@ -478,6 +481,9 @@ export async function importIntoCollection(
       crossPlatform: source.crossPlatform,
     },
   })
+  await recordRevision(created.id, user.id, [
+    `Imported from personal config "${source.name}"`,
+  ])
   return toDetail(created)
 }
 
@@ -531,6 +537,13 @@ export async function updateConfig(
     : preservePasswordsFromExisting(dto.serverConfig, existing.serverConfig)
 
   const derived = derive(incomingServerConfig)
+  const changes = diffConfigChanges(existing, {
+    name: dto.name,
+    description: dto.description,
+    status: dto.status,
+    campaignGuide: dto.campaignGuide,
+    serverConfig: incomingServerConfig,
+  })
   const updated = await prisma.config.update({
     where: { id },
     data: {
@@ -548,6 +561,9 @@ export async function updateConfig(
       ...derived,
     },
   })
+  if (changes.length > 0) {
+    await recordRevision(id, user.id, changes)
+  }
   return toDetail(updated)
 }
 
@@ -678,5 +694,50 @@ export async function duplicateConfig(user: User, id: string) {
       crossPlatform: source.crossPlatform,
     },
   })
+  await recordRevision(created.id, user.id, [
+    `Duplicated from "${source.name}"`,
+  ])
   return toDetail(created)
+}
+
+/* ===========================================================
+ * Revision history
+ * =========================================================== */
+
+async function recordRevision(
+  configId: string,
+  editorId: string,
+  changes: string[],
+): Promise<void> {
+  await prisma.configRevision.create({ data: { configId, editorId, changes } })
+}
+
+/**
+ * Newest-first change log for a config. Same visibility rule as getConfig:
+ * the owner, or any member of the config's collection.
+ */
+export async function listRevisions(user: User, id: string) {
+  const config = await prisma.config.findUnique({ where: { id } })
+  if (!config) throw new AppError('Config not found.', HTTP_STATUS.NOT_FOUND)
+  if (config.userId !== user.id) {
+    if (
+      !config.collectionId ||
+      !(await isCollectionAccessible(user.id, config.collectionId))
+    ) {
+      throw new AppError('Config not found.', HTTP_STATUS.NOT_FOUND)
+    }
+  }
+
+  const rows = await prisma.configRevision.findMany({
+    where: { configId: id },
+    orderBy: { createdAt: 'desc' },
+    take: 100,
+    include: { editor: { select: { username: true } } },
+  })
+  return rows.map((row) => ({
+    id: row.id,
+    createdAt: row.createdAt,
+    changes: (row.changes ?? []) as string[],
+    editorUsername: row.editor?.username ?? null,
+  }))
 }
