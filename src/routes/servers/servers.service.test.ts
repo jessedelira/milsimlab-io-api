@@ -3,16 +3,32 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../../db/prisma.js', () => ({
   prisma: { workshopModCache: { findMany: vi.fn() } },
 }))
-vi.mock('../workshop/workshop.service.js', () => ({ resolveMod: vi.fn() }))
+vi.mock('../workshop/workshop.service.js', () => ({
+  resolveMod: vi.fn(),
+  fetchAndCacheMod: vi.fn(),
+}))
 
 const { lookupServer, searchServers } = await import('./servers.service.js')
 const { prisma } = (await import('../../db/prisma.js')) as unknown as {
   prisma: { workshopModCache: { findMany: ReturnType<typeof vi.fn> } }
 }
-const { resolveMod } =
+const { resolveMod, fetchAndCacheMod } =
   (await import('../workshop/workshop.service.js')) as unknown as {
     resolveMod: ReturnType<typeof vi.fn>
+    fetchAndCacheMod: ReturnType<typeof vi.fn>
   }
+
+/** Cache row fixture whose payload declares direct dependencies. */
+function depRow(modId: string, deps: string[]) {
+  return {
+    modId,
+    upstreamOk: true,
+    payload: {
+      scenarios: [],
+      dependencies: deps.map((id) => ({ id, name: `dep ${id}` })),
+    },
+  }
+}
 
 const fetchMock = vi.fn()
 vi.stubGlobal('fetch', fetchMock)
@@ -67,7 +83,8 @@ function bmResponse(servers: FixtureServer[]) {
 beforeEach(() => {
   vi.clearAllMocks()
   prisma.workshopModCache.findMany.mockResolvedValue([])
-  resolveMod.mockResolvedValue({ scenarios: [] })
+  resolveMod.mockResolvedValue({ scenarios: [], dependencies: [] })
+  fetchAndCacheMod.mockResolvedValue({ scenarios: [], dependencies: [] })
 })
 
 describe('lookupServer — matching', () => {
@@ -314,18 +331,186 @@ describe('lookupServer — scenarioId resolution', () => {
         },
       ]),
     )
-    prisma.workshopModCache.findMany.mockResolvedValueOnce([
-      {
-        modId: 'BBBBBBBBBBBBBBB1',
-        upstreamOk: true,
-        payload: { scenarios: [] },
-      },
+    // mockResolvedValue (not Once): the dependency sweep and the scenario
+    // resolver each query the cache.
+    prisma.workshopModCache.findMany.mockResolvedValue([
+      depRow('BBBBBBBBBBBBBBB1', []),
     ])
     resolveMod.mockRejectedValueOnce(new Error('workshop down'))
     const result = await lookupServer(ip, 2001)
     expect(result.scenarioId).toBeNull()
     expect(resolveMod).toHaveBeenCalledTimes(1)
     expect(resolveMod).toHaveBeenCalledWith('BBBBBBBBBBBBBBB2')
+  })
+})
+
+describe('lookupServer — parent/dependency classification', () => {
+  it('moves mods other mods depend on out of the declared list', async () => {
+    const ip = freshIp()
+    fetchMock.mockResolvedValueOnce(
+      bmResponse([
+        {
+          ip,
+          port: 2001,
+          mods: [
+            { modId: 'AAAAAAAAAAAAAA01', name: 'Big Modpack' },
+            { modId: 'AAAAAAAAAAAAAA02', name: 'Pulled-in Core' },
+            { modId: 'AAAAAAAAAAAAAA03', name: 'Standalone' },
+          ],
+        },
+      ]),
+    )
+    prisma.workshopModCache.findMany.mockResolvedValue([
+      depRow('AAAAAAAAAAAAAA01', ['AAAAAAAAAAAAAA02']),
+      depRow('AAAAAAAAAAAAAA02', []),
+      depRow('AAAAAAAAAAAAAA03', []),
+    ])
+    const result = await lookupServer(ip, 2001)
+    expect(result.mods.map((m) => m.name)).toEqual([
+      'Big Modpack',
+      'Standalone',
+    ])
+    expect(result.dependencyMods.map((m) => m.name)).toEqual(['Pulled-in Core'])
+    expect(result.dependenciesResolved).toBe(true)
+    expect(fetchAndCacheMod).not.toHaveBeenCalled()
+  })
+
+  it('handles flattened transitive dependency lists', async () => {
+    const ip = freshIp()
+    fetchMock.mockResolvedValueOnce(
+      bmResponse([
+        {
+          ip,
+          port: 2001,
+          mods: [
+            { modId: 'BBBBBBBBBBBBBB01', name: 'Scenario' },
+            { modId: 'BBBBBBBBBBBBBB02', name: 'Framework' },
+            { modId: 'BBBBBBBBBBBBBB03', name: 'Terrain' },
+          ],
+        },
+      ]),
+    )
+    prisma.workshopModCache.findMany.mockResolvedValue([
+      depRow('BBBBBBBBBBBBBB01', ['BBBBBBBBBBBBBB02', 'BBBBBBBBBBBBBB03']),
+      depRow('BBBBBBBBBBBBBB02', ['BBBBBBBBBBBBBB03']),
+      depRow('BBBBBBBBBBBBBB03', []),
+    ])
+    const result = await lookupServer(ip, 2001)
+    expect(result.mods.map((m) => m.name)).toEqual(['Scenario'])
+    expect(result.dependencyMods.map((m) => m.name)).toEqual([
+      'Framework',
+      'Terrain',
+    ])
+  })
+
+  it('fetches uncached mods from the workshop to build the graph', async () => {
+    const ip = freshIp()
+    fetchMock.mockResolvedValueOnce(
+      bmResponse([
+        {
+          ip,
+          port: 2001,
+          mods: [
+            { modId: 'CCCCCCCCCCCCCC01', name: 'Parent' },
+            { modId: 'CCCCCCCCCCCCCC02', name: 'Child' },
+          ],
+        },
+      ]),
+    )
+    fetchAndCacheMod.mockImplementation((id: string) =>
+      Promise.resolve({
+        scenarios: [],
+        dependencies:
+          id === 'CCCCCCCCCCCCCC01'
+            ? [{ id: 'CCCCCCCCCCCCCC02', name: 'Child' }]
+            : [],
+      }),
+    )
+    const result = await lookupServer(ip, 2001)
+    expect(fetchAndCacheMod).toHaveBeenCalledWith('CCCCCCCCCCCCCC01')
+    expect(fetchAndCacheMod).toHaveBeenCalledWith('CCCCCCCCCCCCCC02')
+    expect(result.mods.map((m) => m.name)).toEqual(['Parent'])
+    expect(result.dependencyMods.map((m) => m.name)).toEqual(['Child'])
+    expect(result.dependenciesResolved).toBe(true)
+  })
+
+  it('refreshes cache rows that predate dependency scraping', async () => {
+    const ip = freshIp()
+    fetchMock.mockResolvedValueOnce(
+      bmResponse([
+        {
+          ip,
+          port: 2001,
+          mods: [
+            { modId: 'DDDDDDDDDDDDDD01', name: 'Legacy Cached' },
+            { modId: 'DDDDDDDDDDDDDD02', name: 'Other' },
+          ],
+        },
+      ]),
+    )
+    prisma.workshopModCache.findMany.mockResolvedValue([
+      // Old payload shape: no dependencies key at all.
+      {
+        modId: 'DDDDDDDDDDDDDD01',
+        upstreamOk: true,
+        payload: { scenarios: [] },
+      },
+      depRow('DDDDDDDDDDDDDD02', []),
+    ])
+    const result = await lookupServer(ip, 2001)
+    expect(fetchAndCacheMod).toHaveBeenCalledWith('DDDDDDDDDDDDDD01')
+    expect(fetchAndCacheMod).not.toHaveBeenCalledWith('DDDDDDDDDDDDDD02')
+    expect(result.dependenciesResolved).toBe(true)
+  })
+
+  it('keeps unverifiable mods as parents and reports an unresolved sweep', async () => {
+    const ip = freshIp()
+    const server = {
+      ip,
+      port: 2001,
+      mods: [
+        { modId: 'EEEEEEEEEEEEEE01', name: 'Fetch Fails' },
+        { modId: 'EEEEEEEEEEEEEE02', name: 'Fetch Works' },
+      ],
+    }
+    fetchMock.mockResolvedValue(bmResponse([server]))
+    fetchAndCacheMod.mockImplementation((id: string) =>
+      id === 'EEEEEEEEEEEEEE01'
+        ? Promise.reject(new Error('workshop down'))
+        : Promise.resolve({ scenarios: [], dependencies: [] }),
+    )
+    const result = await lookupServer(ip, 2001)
+    expect(result.mods).toHaveLength(2)
+    expect(result.dependencyMods).toEqual([])
+    expect(result.dependenciesResolved).toBe(false)
+
+    // An unresolved sweep must not be pinned in the lookup cache — the
+    // retry should hit BattleMetrics again and re-run the sweep.
+    await lookupServer(ip, 2001)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps both sides of a dependency cycle', async () => {
+    const ip = freshIp()
+    fetchMock.mockResolvedValueOnce(
+      bmResponse([
+        {
+          ip,
+          port: 2001,
+          mods: [
+            { modId: 'FFFFFFFFFFFFFF01', name: 'Cycle A' },
+            { modId: 'FFFFFFFFFFFFFF02', name: 'Cycle B' },
+          ],
+        },
+      ]),
+    )
+    prisma.workshopModCache.findMany.mockResolvedValue([
+      depRow('FFFFFFFFFFFFFF01', ['FFFFFFFFFFFFFF02']),
+      depRow('FFFFFFFFFFFFFF02', ['FFFFFFFFFFFFFF01']),
+    ])
+    const result = await lookupServer(ip, 2001)
+    expect(result.mods).toHaveLength(2)
+    expect(result.dependencyMods).toEqual([])
   })
 })
 
