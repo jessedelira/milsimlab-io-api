@@ -14,6 +14,7 @@ import {
   enableShareLink,
   getConfig,
   listConfigs,
+  listRevisions,
   updateConfig,
 } from './configs.service.js'
 import {
@@ -99,6 +100,20 @@ configsRoute.post(
     const { id } = c.req.valid('param')
     const config = await duplicateConfig(user, id)
     return c.json({ config }, HTTP_STATUS.CREATED)
+  },
+)
+
+// Newest-first change log ("revision history") for a config.
+configsRoute.get(
+  '/:id/revisions',
+  requireUserSession,
+  requireVerifiedEmail,
+  zValidator('param', idParam),
+  async (c) => {
+    const user = c.get('user')
+    const { id } = c.req.valid('param')
+    const revisions = await listRevisions(user, id)
+    return c.json({ revisions })
   },
 )
 

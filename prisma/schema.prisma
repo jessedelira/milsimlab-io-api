@@ -38,6 +38,7 @@ model User {
   collectionMemberships CollectionMember[]
   uploadedAssets        ConfigAsset[]
   workshopLookupQuota   WorkshopLookupQuota?
+  configRevisions       ConfigRevision[]          @relation("ConfigRevisionEditor")
 
   @@map("user")
 }
@@ -113,12 +114,31 @@ model Config {
   updatedAt     DateTime    @updatedAt @map("updated_at")
 
   assets        ConfigAsset[]
+  revisions     ConfigRevision[]
 
   @@index([userId, status])
   @@index([userId, name])
   @@index([collectionId])
   @@index([updatedById])
   @@map("config")
+}
+
+// One row per meaningful save — a lightweight, git-like history. `changes`
+// holds human-readable lines ("Renamed ...", "Added mod ...") computed by
+// diffing the incoming save against the stored row; no-op saves write
+// nothing. No snapshots (yet) — this is a change log, not a restore point.
+model ConfigRevision {
+  id        String   @id @default(cuid())
+  config    Config   @relation(fields: [configId], references: [id], onDelete: Cascade)
+  configId  String   @map("config_id")
+  // SetNull so deleting a user keeps the config's history readable.
+  editor    User?    @relation("ConfigRevisionEditor", fields: [editorId], references: [id], onDelete: SetNull)
+  editorId  String?  @map("editor_id")
+  changes   Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([configId, createdAt])
+  @@map("config_revision")
 }
 
 model ConfigAsset {
