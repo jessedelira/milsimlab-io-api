@@ -6,7 +6,7 @@ import {
   type LiveServerSummary,
   searchReforgerServers,
 } from '../../util/battlemetrics.js'
-import { resolveMod } from '../workshop/workshop.service.js'
+import { fetchAndCacheMod, resolveMod } from '../workshop/workshop.service.js'
 import {
   VANILLA_SCENARIO_LOC_KEYS,
   VANILLA_SCENARIOS,
@@ -27,6 +27,18 @@ export interface ServerLookupResult extends LiveServerInfo {
    * pick in the editor.
    */
   scenarioId: string | null
+  /**
+   * Mods excluded from `mods` because another mod in the list depends on
+   * them — Reforger downloads these automatically, so a serverconfig only
+   * needs the parents. Returned so the UI can disclose what was trimmed.
+   */
+  dependencyMods: LiveServerMod[]
+  /**
+   * False when the dependency sweep couldn't inspect every mod (workshop
+   * fetch failures or the time budget ran out) — some entries in `mods`
+   * may actually be auto-downloaded children we couldn't verify.
+   */
+  dependenciesResolved: boolean
 }
 
 const lookupCache = new Map<string, { at: number; value: ServerLookupResult }>()
@@ -50,12 +62,18 @@ export async function lookupServer(
   }
 
   const server = await findReforgerServer(ip, port)
+  // Classify first: the sweep warms the workshop cache for the mods, which
+  // the scenario resolver then reads instead of fetching again.
+  const { parents, dependencies, resolved } = await classifyMods(server.mods)
   const { scenarioId, displayName } = await resolveScenario(
     server.scenarioName,
     server.mods,
   )
   const result: ServerLookupResult = {
     ...server,
+    mods: parents,
+    dependencyMods: dependencies,
+    dependenciesResolved: resolved,
     scenarioId,
     scenarioName: displayName ?? server.scenarioName,
   }
@@ -64,7 +82,12 @@ export async function lookupServer(
     // Simple pressure valve; a real LRU is overkill at this traffic level.
     lookupCache.clear()
   }
-  lookupCache.set(key, { at: Date.now(), value: result })
+  // An unresolved sweep is retryable — the workshop rows it DID fetch are
+  // persisted, so a retry finishes the job. Don't pin the partial result
+  // for 5 minutes.
+  if (resolved) {
+    lookupCache.set(key, { at: Date.now(), value: result })
+  }
 
   console.log(
     JSON.stringify({
@@ -73,6 +96,9 @@ export async function lookupServer(
       target: key,
       name: server.name,
       mods: server.mods.length,
+      parentMods: parents.length,
+      dependencyMods: dependencies.length,
+      dependenciesResolved: resolved,
       scenarioName: server.scenarioName,
       scenarioResolved: scenarioId !== null,
     }),
@@ -110,6 +136,144 @@ export async function searchServers(
     }),
   )
   return servers
+}
+
+/* ===========================================================
+ * Parent/dependency classification
+ *
+ * BattleMetrics reports every mod a server has LOADED — parents and the
+ * dependencies they pulled in. A serverconfig only needs the parents;
+ * Reforger auto-downloads the rest. We rebuild the dependency graph from
+ * the workshop (each mod page lists its flattened dependencies) and keep
+ * only mods that no other listed mod depends on.
+ * =========================================================== */
+
+// The sweep may need one workshop fetch per uncached mod. Bounded
+// concurrency keeps us polite to Bohemia; the deadline and fetch cap keep
+// the lookup request from hanging on huge lists. Anything unfetched just
+// stays classified as a parent (the safe direction) with resolved=false.
+const DEP_FETCH_CONCURRENCY = 6
+const DEP_SWEEP_DEADLINE_MS = 25_000
+const DEP_SWEEP_MAX_FETCHES = 200
+
+interface ModClassification {
+  parents: LiveServerMod[]
+  dependencies: LiveServerMod[]
+  resolved: boolean
+}
+
+async function classifyMods(mods: LiveServerMod[]): Promise<ModClassification> {
+  if (mods.length < 2) {
+    return { parents: mods, dependencies: [], resolved: true }
+  }
+  const startedAt = Date.now()
+  const ids = mods.map((m) => m.modId)
+
+  const rows = await prisma.workshopModCache.findMany({
+    where: { modId: { in: ids } },
+  })
+  const rowById = new Map(rows.map((row) => [row.modId, row]))
+
+  // Direct dependency edges per mod. A missing entry means "unknown".
+  const depsById = new Map<string, string[]>()
+  const toFetch: string[] = []
+  let resolved = true
+
+  for (const id of ids) {
+    const row = rowById.get(id)
+    if (!row) {
+      toFetch.push(id)
+      continue
+    }
+    if (!row.upstreamOk) {
+      // Recent workshop failure — don't hammer it again; its edges stay
+      // unknown, which can only under-trim, never over-trim.
+      resolved = false
+      continue
+    }
+    const payload = row.payload as {
+      dependencies?: Array<{ id?: string | null }>
+    } | null
+    if (Array.isArray(payload?.dependencies)) {
+      depsById.set(
+        id,
+        payload.dependencies.flatMap((d) =>
+          d?.id ? [d.id.toUpperCase()] : [],
+        ),
+      )
+    } else {
+      // Cached before the scraper learned about dependencies — refresh.
+      toFetch.push(id)
+    }
+  }
+
+  let fetched = 0
+  const queue = [...toFetch]
+  const worker = async () => {
+    for (;;) {
+      const id = queue.shift()
+      if (id === undefined) return
+      if (
+        fetched >= DEP_SWEEP_MAX_FETCHES ||
+        Date.now() - startedAt > DEP_SWEEP_DEADLINE_MS
+      ) {
+        resolved = false
+        return
+      }
+      fetched++
+      try {
+        const mod = await fetchAndCacheMod(id)
+        depsById.set(
+          id,
+          mod.dependencies.map((d) => d.id),
+        )
+      } catch {
+        resolved = false
+      }
+    }
+  }
+  await Promise.all(
+    Array.from({ length: DEP_FETCH_CONCURRENCY }, () => worker()),
+  )
+
+  // Keep mods nothing else in the list depends on. The reachability pass
+  // is a safety net: if a dependency cycle (or bad data) leaves some mods
+  // referenced only by each other, keep them too rather than dropping a
+  // mod nothing in the config would pull in.
+  const inList = new Set(ids)
+  const edges = new Map<string, string[]>()
+  for (const [id, deps] of depsById) {
+    edges.set(
+      id,
+      deps.filter((d) => inList.has(d) && d !== id),
+    )
+  }
+  const referenced = new Set<string>()
+  for (const deps of edges.values()) for (const d of deps) referenced.add(d)
+  const kept = new Set(ids.filter((id) => !referenced.has(id)))
+
+  for (;;) {
+    const reachable = new Set(kept)
+    const stack = [...kept]
+    while (stack.length > 0) {
+      const id = stack.pop() as string
+      for (const dep of edges.get(id) ?? []) {
+        if (!reachable.has(dep)) {
+          reachable.add(dep)
+          stack.push(dep)
+        }
+      }
+    }
+    const orphans = ids.filter((id) => !reachable.has(id))
+    if (orphans.length === 0) break
+    for (const id of orphans) kept.add(id)
+  }
+
+  return {
+    parents: mods.filter((m) => kept.has(m.modId)),
+    dependencies: mods.filter((m) => !kept.has(m.modId)),
+    resolved,
+  }
 }
 
 interface ResolvedScenario {

@@ -33,6 +33,12 @@ export interface NormalizedMod {
     authorName: string | null
     playerCount: number | null
   }>
+  /**
+   * Other workshop mods this mod depends on (Bohemia serves the flattened
+   * list). Reforger auto-downloads these when the mod itself is declared
+   * in a serverconfig.
+   */
+  dependencies: Array<{ id: string; name: string }>
 }
 
 export interface SearchHit {
@@ -129,7 +135,7 @@ function extractNextDataBlob(html: string): unknown {
   }
   try {
     return JSON.parse(match[1] ?? '')
-  } catch (err) {
+  } catch {
     throw new AppError(
       'Workshop payload was not valid JSON.',
       HTTP_STATUS.BAD_GATEWAY,
@@ -169,6 +175,18 @@ const AssetSchema = z
             gameMode: z.string().nullish(),
             authorName: z.string().nullish(),
             playerCount: z.number().nullish(),
+          })
+          .passthrough(),
+      )
+      .nullish(),
+    dependencies: z
+      .array(
+        z
+          .object({
+            asset: z
+              .object({ id: z.string(), name: z.string().nullish() })
+              .passthrough()
+              .nullish(),
           })
           .passthrough(),
       )
@@ -237,6 +255,11 @@ function parseNextData(blob: unknown, modId: string): NormalizedMod {
       authorName: s.authorName ?? null,
       playerCount: s.playerCount ?? null,
     })),
+    dependencies: (asset.dependencies ?? []).flatMap((d) =>
+      d.asset?.id
+        ? [{ id: d.asset.id.toUpperCase(), name: d.asset.name ?? '' }]
+        : [],
+    ),
   }
 }
 

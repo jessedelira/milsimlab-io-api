@@ -83,6 +83,15 @@ export async function resolveMod(modId: string): Promise<NormalizedMod> {
     }
   }
 
+  return fetchAndCacheMod(modId)
+}
+
+/**
+ * Fetch a mod from the workshop and upsert the cache row, bypassing any
+ * cached payload. Exported for callers that need fields added to the
+ * scraper after a row was cached (e.g. the live-server dependency sweep).
+ */
+export async function fetchAndCacheMod(modId: string): Promise<NormalizedMod> {
   try {
     const mod = await fetchModFromWorkshop(modId)
     await prisma.workshopModCache.upsert({
