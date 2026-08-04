@@ -18,14 +18,10 @@ model User {
   emailVerifiedAt       DateTime?                 @map("email_verified_at")
   password              String
   stripeCustomerId      String?                   @unique @map("stripe_customer_id")
-  stripeSubscriptionId  String?                   @unique @map("stripe_subscription_id")
-  // "subscriptionTier" is "pro" only while a paid subscription is active.
-  // There is no free tier — access is governed by an active subscription OR
-  // an open trial window (see trialEndsAt and util/plan.ts). The default
-  // "free" value just means "not currently paying".
-  subscriptionTier      String                    @default("free") @map("subscription_tier")
-  subscriptionStatus    String?                   @map("subscription_status")
-  subscriptionPeriodEnd DateTime?                 @map("subscription_period_end")
+  // Pro is a one-time purchase, not a subscription. Each purchase extends
+  // this timestamp by one term (see util/plan.ts and billing.service).
+  // null or in the past = not Pro; access then depends on the trial window.
+  proExpiresAt          DateTime?                 @map("pro_expires_at")
   // No-card trial window. Set to sign-up + 14 days on registration. When this
   // passes (and no active subscription), the account drops to read-only.
   trialEndsAt           DateTime?                 @map("trial_ends_at")

@@ -7,9 +7,8 @@ import { hasFullAccess } from '../util/plan.js'
 
 /**
  * Must be used AFTER requireUserSession. Rejects read-only users (trial
- * lapsed and no active subscription) with 402 so the client can route them
- * to checkout. Users in their trial window or with an active subscription
- * pass through.
+ * lapsed and no running Pro term) with 402 so the client can route them
+ * to checkout. Users in their trial window or with active Pro pass through.
  */
 export const requireFullAccess = createMiddleware<{
   Variables: { user: User }
@@ -17,7 +16,7 @@ export const requireFullAccess = createMiddleware<{
   const user = c.get('user')
   if (!hasFullAccess(user)) {
     throw new AppError(
-      'Your trial has ended. Subscribe to keep creating and editing.',
+      'Your access has ended. Get Pro to keep creating and editing.',
       HTTP_STATUS.PAYMENT_REQUIRED,
     )
   }

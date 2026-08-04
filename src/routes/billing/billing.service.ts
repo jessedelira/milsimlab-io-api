@@ -4,64 +4,50 @@ import { Prisma } from '../../../generated/prisma/client.js'
 import type { User } from '../../../generated/prisma/client.js'
 import {
   APP_URL,
+  PRO_TERM_DAYS,
   stripePriceId,
-  tierForPriceId,
-  type PaidTier,
-  type SubscriptionTier,
 } from '../../config/stripe.config.js'
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
-import { hasActiveSubscription } from '../../util/plan.js'
 import { stripe } from '../../util/stripe.js'
 
 /* ===========================================================
  * Public API
  * =========================================================== */
 
-export async function createCheckoutSession(
-  user: User,
-  tier: PaidTier,
-): Promise<string> {
-  const priceId = stripePriceId(tier)
+/**
+ * Starts a one-time Pro purchase. mode: 'payment' — a single charge, no
+ * subscription and no card kept on file. Buying while a Pro term is still
+ * running is allowed and stacks: the new term is added on top of the time
+ * left (see applyProPurchase).
+ */
+export async function createCheckoutSession(user: User): Promise<string> {
+  const priceId = stripePriceId()
   if (!priceId) {
     throw new AppError(
-      `No Stripe price configured for tier "${tier}".`,
+      'No Stripe price configured for Pro.',
       HTTP_STATUS.INTERNAL_SERVER_ERROR,
     )
   }
 
   // Re-read the user so we're not making decisions on stale session-cached
-  // data (e.g., they may have subscribed in another tab).
+  // data (e.g., they may have purchased in another tab).
   const fresh = await prisma.user.findUnique({ where: { id: user.id } })
   if (!fresh) {
     throw new AppError('User not found.', HTTP_STATUS.NOT_FOUND)
   }
 
-  // Block double-subscribing. Already paying → bounce to Customer Portal
-  // instead of creating a second Stripe Subscription.
-  if (hasActiveSubscription(fresh)) {
-    throw new AppError(
-      'You already have an active subscription. Use Manage subscription to change plans.',
-      HTTP_STATUS.CONFLICT,
-    )
-  }
-
   const customerId = await getOrCreateCustomerId(fresh)
 
   const session = await stripe().checkout.sessions.create({
-    mode: 'subscription',
+    mode: 'payment',
     customer: customerId,
     line_items: [{ price: priceId, quantity: 1 }],
     success_url: `${APP_URL}/checkout/done?status=success&session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${APP_URL}/checkout/done?status=cancel`,
     client_reference_id: fresh.id,
-    metadata: { userId: fresh.id, tier },
-    subscription_data: {
-      metadata: { userId: fresh.id, tier },
-      // No Stripe trial: users already got a 14-day no-card trial in-app
-      // (see util/plan.ts). Checkout starts a paid subscription immediately.
-    },
+    metadata: { userId: fresh.id },
   })
 
   if (!session.url) {
@@ -70,20 +56,6 @@ export async function createCheckoutSession(
       HTTP_STATUS.INTERNAL_SERVER_ERROR,
     )
   }
-  return session.url
-}
-
-export async function createPortalSession(user: User): Promise<string> {
-  if (!user.stripeCustomerId) {
-    throw new AppError(
-      'No active subscription. Nothing to manage.',
-      HTTP_STATUS.BAD_REQUEST,
-    )
-  }
-  const session = await stripe().billingPortal.sessions.create({
-    customer: user.stripeCustomerId,
-    return_url: `${APP_URL}/home`,
-  })
   return session.url
 }
 
@@ -166,26 +138,31 @@ export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
 
   switch (event.type) {
     case 'checkout.session.completed': {
-      await handleCheckoutCompleted(event.data.object)
+      const session = event.data.object
+      // Card payments are 'paid' immediately. Delayed methods (bank debits
+      // etc.) complete as 'unpaid' and settle later via
+      // checkout.session.async_payment_succeeded.
+      if (session.payment_status === 'paid') {
+        await handlePaidCheckout(session)
+      } else {
+        logBilling({
+          message: 'checkout completed, awaiting async payment',
+          sessionId: session.id,
+        })
+      }
       return
     }
-    case 'customer.subscription.created':
-    case 'customer.subscription.updated':
-    case 'customer.subscription.deleted': {
-      await syncSubscription(event.data.object)
+    case 'checkout.session.async_payment_succeeded': {
+      await handlePaidCheckout(event.data.object)
       return
     }
-    case 'invoice.payment_failed': {
-      const invoice = event.data.object
+    case 'checkout.session.async_payment_failed': {
+      const session = event.data.object
       logBilling({
-        message: 'invoice payment failed',
+        message: 'async payment failed',
         stripeEventId: event.id,
-        customerId:
-          typeof invoice.customer === 'string'
-            ? invoice.customer
-            : invoice.customer?.id,
-        invoiceId: invoice.id,
-        amountDue: invoice.amount_due,
+        sessionId: session.id,
+        userId: session.client_reference_id ?? session.metadata?.['userId'],
       })
       return
     }
@@ -195,88 +172,48 @@ export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
   }
 }
 
-async function handleCheckoutCompleted(
+async function handlePaidCheckout(
   session: Stripe.Checkout.Session,
 ): Promise<void> {
   const userId = session.client_reference_id ?? session.metadata?.['userId']
-  const subscriptionId =
-    typeof session.subscription === 'string'
-      ? session.subscription
-      : session.subscription?.id
-  if (!userId || !subscriptionId) {
+  if (!userId) {
     logBilling({
-      message: 'checkout.session.completed missing ids',
+      message: 'paid checkout session missing userId',
       sessionId: session.id,
     })
     return
   }
-  const subscription = await stripe().subscriptions.retrieve(subscriptionId)
-  await applySubscription(userId, subscription)
+  await applyProPurchase(userId)
 }
 
-async function syncSubscription(
-  subscription: Stripe.Subscription,
-): Promise<void> {
-  const userId = subscription.metadata?.['userId']
-  if (userId) {
-    await applySubscription(userId, subscription)
-    return
-  }
-  // Fall back to looking up by customer id (e.g., admin-created subs).
-  const customerId =
-    typeof subscription.customer === 'string'
-      ? subscription.customer
-      : subscription.customer.id
-  const user = await prisma.user.findUnique({
-    where: { stripeCustomerId: customerId },
-  })
+/**
+ * Grants one Pro term. If a term is still running, the new one stacks on top
+ * of the remaining time — nobody loses days they already paid for by
+ * renewing early.
+ */
+async function applyProPurchase(userId: string): Promise<void> {
+  const user = await prisma.user.findUnique({ where: { id: userId } })
   if (!user) {
-    logBilling({
-      message: 'subscription event for unknown user',
-      subscriptionId: subscription.id,
-      customerId,
-    })
+    logBilling({ message: 'paid checkout for unknown user', userId })
     return
   }
-  await applySubscription(user.id, subscription)
-}
 
-async function applySubscription(
-  userId: string,
-  subscription: Stripe.Subscription,
-): Promise<void> {
-  const tier = inferTier(subscription)
-  const status = subscription.status
-  const isActive = status === 'active' || status === 'trialing'
-  // current_period_end is on the first item in newer Stripe SDKs; fall back
-  // to the top-level shape for older payload variants.
-  const periodEndUnix =
-    subscription.items.data[0]?.current_period_end ??
-    (subscription as unknown as { current_period_end?: number })
-      .current_period_end ??
-    null
-  const periodEnd = periodEndUnix ? new Date(periodEndUnix * 1000) : null
+  const now = new Date()
+  const base =
+    user.proExpiresAt && user.proExpiresAt.getTime() > now.getTime()
+      ? user.proExpiresAt
+      : now
+  const proExpiresAt = new Date(
+    base.getTime() + PRO_TERM_DAYS * 24 * 60 * 60 * 1000,
+  )
 
-  await prisma.user.update({
-    where: { id: userId },
-    data: {
-      stripeSubscriptionId: subscription.id,
-      subscriptionTier: isActive ? tier : 'free',
-      subscriptionStatus: status,
-      subscriptionPeriodEnd: periodEnd,
-    },
+  await prisma.user.update({ where: { id: userId }, data: { proExpiresAt } })
+
+  logBilling({
+    message: 'pro purchase applied',
+    userId,
+    proExpiresAt: proExpiresAt.toISOString(),
   })
-}
-
-function inferTier(subscription: Stripe.Subscription): SubscriptionTier {
-  // Prefer metadata.tier set when we created the subscription; fall back to
-  // matching the price id against our configured map.
-  const meta = subscription.metadata?.['tier'] as SubscriptionTier | undefined
-  if (meta === 'pro') return meta
-
-  const priceId = subscription.items.data[0]?.price.id
-  if (!priceId) return 'free'
-  return tierForPriceId(priceId)
 }
 
 /* ===========================================================

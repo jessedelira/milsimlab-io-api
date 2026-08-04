@@ -82,7 +82,7 @@ async function assertCanWriteToCollection(
 ): Promise<void> {
   if (!hasFullAccess(user)) {
     throw new AppError(
-      'Your trial has ended. Subscribe to keep editing collection configs.',
+      'Your access has ended. Get Pro to keep editing collection configs.',
       HTTP_STATUS.PAYMENT_REQUIRED,
     )
   }
@@ -95,13 +95,13 @@ async function assertCanWriteToCollection(
  * Gating helpers
  * =========================================================== */
 
-// Creating/duplicating a config requires full access (active trial or
-// subscription). Read-only accounts keep their existing configs but can't add
+// Creating/duplicating a config requires full access (active trial or Pro
+// term). Read-only accounts keep their existing configs but can't add
 // more. There is no per-account config cap anymore — the trial removed it.
 function assertCanCreate(user: User): void {
   if (!hasFullAccess(user)) {
     throw new AppError(
-      'Your trial has ended. Subscribe to create more configs.',
+      'Your access has ended. Get Pro to create more configs.',
       HTTP_STATUS.PAYMENT_REQUIRED,
     )
   }
@@ -111,7 +111,7 @@ function assertCampaignGuideAllowed(user: User, value: string): void {
   if (value.trim() === '') return
   if (!hasFullAccess(user)) {
     throw new AppError(
-      'Your trial has ended. Subscribe to edit the campaign guide.',
+      'Your access has ended. Get Pro to edit the campaign guide.',
       HTTP_STATUS.PAYMENT_REQUIRED,
     )
   }
@@ -498,13 +498,13 @@ export async function updateConfig(
   const existing = await prisma.config.findUnique({ where: { id } })
   if (!existing) throw new AppError('Config not found.', HTTP_STATUS.NOT_FOUND)
 
-  // Read-only accounts (trial lapsed, no subscription) can view and export
+  // Read-only accounts (trial lapsed, no Pro) can view and export
   // their configs but not edit them. (For collection configs this is also
   // enforced via assertCanWriteToCollection below; checking here covers the
   // personal-owner path.)
   if (!hasFullAccess(user)) {
     throw new AppError(
-      'Your trial has ended. Subscribe to keep editing configs.',
+      'Your access has ended. Get Pro to keep editing configs.',
       HTTP_STATUS.PAYMENT_REQUIRED,
     )
   }

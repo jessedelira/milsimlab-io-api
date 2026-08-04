@@ -55,7 +55,7 @@ function toSummary(c: Collection) {
 function assertCanUseCollections(user: User): void {
   if (!hasFullAccess(user)) {
     throw new AppError(
-      'Your trial has ended. Subscribe to keep using collections.',
+      'Your access has ended. Get Pro to keep using collections.',
       HTTP_STATUS.PAYMENT_REQUIRED,
     )
   }
