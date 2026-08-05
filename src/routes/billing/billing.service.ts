@@ -2,11 +2,7 @@ import type Stripe from 'stripe'
 
 import { Prisma } from '../../../generated/prisma/client.js'
 import type { User } from '../../../generated/prisma/client.js'
-import {
-  APP_URL,
-  PRO_TERM_DAYS,
-  stripePriceId,
-} from '../../config/stripe.config.js'
+import { APP_URL, stripePriceId } from '../../config/stripe.config.js'
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
@@ -18,9 +14,9 @@ import { stripe } from '../../util/stripe.js'
 
 /**
  * Starts a one-time Pro purchase. mode: 'payment' — a single charge, no
- * subscription and no card kept on file. Buying while a Pro term is still
- * running is allowed and stacks: the new term is added on top of the time
- * left (see applyProPurchase).
+ * subscription and no card kept on file. Pro is a lifetime unlock, so a user
+ * who already owns it is refused rather than allowed to pay twice for
+ * nothing.
  */
 export async function createCheckoutSession(user: User): Promise<string> {
   const priceId = stripePriceId()
@@ -36,6 +32,9 @@ export async function createCheckoutSession(user: User): Promise<string> {
   const fresh = await prisma.user.findUnique({ where: { id: user.id } })
   if (!fresh) {
     throw new AppError('User not found.', HTTP_STATUS.NOT_FOUND)
+  }
+  if (fresh.proPurchasedAt) {
+    throw new AppError('You already have Pro.', HTTP_STATUS.CONFLICT)
   }
 
   const customerId = await getOrCreateCustomerId(fresh)
@@ -187,33 +186,24 @@ async function handlePaidCheckout(
 }
 
 /**
- * Grants one Pro term. If a term is still running, the new one stacks on top
- * of the remaining time — nobody loses days they already paid for by
- * renewing early.
+ * Grants lifetime Pro, stamped with the purchase time. Idempotent: a repeat
+ * grant (duplicate webhook delivery) keeps the original timestamp.
  */
 async function applyProPurchase(userId: string): Promise<void> {
-  const user = await prisma.user.findUnique({ where: { id: userId } })
-  if (!user) {
-    logBilling({ message: 'paid checkout for unknown user', userId })
+  const result = await prisma.user.updateMany({
+    where: { id: userId, proPurchasedAt: null },
+    data: { proPurchasedAt: new Date() },
+  })
+
+  if (result.count === 0) {
+    logBilling({
+      message: 'paid checkout for unknown or already-Pro user',
+      userId,
+    })
     return
   }
 
-  const now = new Date()
-  const base =
-    user.proExpiresAt && user.proExpiresAt.getTime() > now.getTime()
-      ? user.proExpiresAt
-      : now
-  const proExpiresAt = new Date(
-    base.getTime() + PRO_TERM_DAYS * 24 * 60 * 60 * 1000,
-  )
-
-  await prisma.user.update({ where: { id: userId }, data: { proExpiresAt } })
-
-  logBilling({
-    message: 'pro purchase applied',
-    userId,
-    proExpiresAt: proExpiresAt.toISOString(),
-  })
+  logBilling({ message: 'pro purchase applied', userId })
 }
 
 /* ===========================================================

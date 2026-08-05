@@ -332,7 +332,7 @@ describe('deleteConfig — collection owner override', () => {
 function makeUser(
   overrides: Partial<{
     id: string
-    proExpiresAt: Date | null
+    proPurchasedAt: Date | null
     trialEndsAt: Date | null
   }>,
 ) {
@@ -344,16 +344,16 @@ function makeUser(
     emailVerifiedAt: new Date(),
     password: 'hash',
     stripeCustomerId: null,
-    // Defaults to a read-only account: no running Pro term, no open trial.
-    proExpiresAt: null,
+    // Defaults to a read-only account: Pro never bought, no open trial.
+    proPurchasedAt: null,
     trialEndsAt: null,
     ...overrides,
   } as unknown as Parameters<typeof createConfig>[0]
 }
 
-// A user with full access via a purchased Pro term.
+// A user with full access via a purchased (lifetime) Pro.
 function proUser(id = 'u_test') {
-  return makeUser({ id, proExpiresAt: new Date(Date.now() + 86_400_000) })
+  return makeUser({ id, proPurchasedAt: new Date() })
 }
 
 // A user with full access via an open trial window.

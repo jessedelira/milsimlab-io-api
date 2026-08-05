@@ -18,10 +18,10 @@ model User {
   emailVerifiedAt       DateTime?                 @map("email_verified_at")
   password              String
   stripeCustomerId      String?                   @unique @map("stripe_customer_id")
-  // Pro is a one-time purchase, not a subscription. Each purchase extends
-  // this timestamp by one term (see util/plan.ts and billing.service).
-  // null or in the past = not Pro; access then depends on the trial window.
-  proExpiresAt          DateTime?                 @map("pro_expires_at")
+  // Pro is a one-time lifetime purchase — it never expires. null = never
+  // bought Pro (access then depends on the trial window); set = Pro forever,
+  // stamped with the purchase time (see util/plan.ts and billing.service).
+  proPurchasedAt        DateTime?                 @map("pro_purchased_at")
   // No-card trial window. Set to sign-up + 14 days on registration. When this
   // passes (and no active subscription), the account drops to read-only.
   trialEndsAt           DateTime?                 @map("trial_ends_at")

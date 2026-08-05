@@ -2,7 +2,6 @@ import type Stripe from 'stripe'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 import { Prisma } from '../../../generated/prisma/client.js'
-import { PRO_TERM_DAYS } from '../../config/stripe.config.js'
 
 // Inline factory so TypeScript sees vi.fn() everywhere and knows about
 // .mockResolvedValueOnce / .mockRejectedValueOnce.
@@ -48,13 +47,10 @@ const { prisma } = (await import('../../db/prisma.js')) as unknown as {
   }
 }
 
-const PRO_TERM_MS = PRO_TERM_DAYS * 24 * 60 * 60 * 1000
-
 beforeEach(() => {
   vi.clearAllMocks()
   // Default success for the processed-events insert; individual tests override.
   prisma.processedStripeEvent.create.mockResolvedValue({})
-  prisma.user.update.mockResolvedValue({})
   prisma.user.updateMany.mockResolvedValue({ count: 1 })
 })
 
@@ -74,7 +70,7 @@ describe('handleWebhookEvent — idempotency', () => {
       data: { eventId: 'evt_1', type: 'checkout.session.async_payment_failed' },
     })
     // No user-state write for a failed payment (logging only).
-    expect(prisma.user.update).not.toHaveBeenCalled()
+    expect(prisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   it('skips a duplicate event without re-dispatching', async () => {
@@ -92,7 +88,7 @@ describe('handleWebhookEvent — idempotency', () => {
       data: { object: { id: 'cs_x', payment_status: 'paid' } },
     } as unknown as Stripe.Event)
 
-    expect(prisma.user.update).not.toHaveBeenCalled()
+    expect(prisma.user.updateMany).not.toHaveBeenCalled()
   })
 })
 
@@ -109,7 +105,7 @@ describe('handleWebhookEvent — unknown types', () => {
         data: { object: {} },
       } as unknown as Stripe.Event),
     ).resolves.toBeUndefined()
-    expect(prisma.user.update).not.toHaveBeenCalled()
+    expect(prisma.user.updateMany).not.toHaveBeenCalled()
   })
 })
 
@@ -117,50 +113,27 @@ describe('handleWebhookEvent — unknown types', () => {
  * Granting Pro on paid checkout
  * =========================================================== */
 
-describe('handleWebhookEvent — paid checkout grants a Pro term', () => {
-  it('grants a full term from now for a first purchase', async () => {
-    prisma.user.findUnique.mockResolvedValueOnce(
-      makeUser({ id: 'u_1', proExpiresAt: null }),
-    )
-
+describe('handleWebhookEvent — paid checkout grants lifetime Pro', () => {
+  it('stamps proPurchasedAt with the purchase time on first purchase', async () => {
     const before = Date.now()
     await handleWebhookEvent(paidCheckoutEvent('evt_paid', 'u_1'))
     const after = Date.now()
 
-    const call = prisma.user.update.mock.calls[0]![0]
-    expect(call.where).toEqual({ id: 'u_1' })
-    const granted = call.data.proExpiresAt.getTime()
-    expect(granted).toBeGreaterThanOrEqual(before + PRO_TERM_MS)
-    expect(granted).toBeLessThanOrEqual(after + PRO_TERM_MS)
+    const call = prisma.user.updateMany.mock.calls[0]![0]
+    // Conditional write: only grants when Pro is not already owned, so a
+    // duplicate delivery keeps the original timestamp.
+    expect(call.where).toEqual({ id: 'u_1', proPurchasedAt: null })
+    const granted = call.data.proPurchasedAt.getTime()
+    expect(granted).toBeGreaterThanOrEqual(before)
+    expect(granted).toBeLessThanOrEqual(after)
   })
 
-  it('stacks a term on top of remaining time when Pro is still active', async () => {
-    const existingExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
-    prisma.user.findUnique.mockResolvedValueOnce(
-      makeUser({ id: 'u_1', proExpiresAt: existingExpiry }),
-    )
+  it('is a no-op when the user already owns Pro or does not exist', async () => {
+    prisma.user.updateMany.mockResolvedValueOnce({ count: 0 })
 
-    await handleWebhookEvent(paidCheckoutEvent('evt_stack', 'u_1'))
-
-    const call = prisma.user.update.mock.calls[0]![0]
-    expect(call.data.proExpiresAt.getTime()).toBe(
-      existingExpiry.getTime() + PRO_TERM_MS,
-    )
-  })
-
-  it('restarts from now when the previous term already lapsed', async () => {
-    const lapsed = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
-    prisma.user.findUnique.mockResolvedValueOnce(
-      makeUser({ id: 'u_1', proExpiresAt: lapsed }),
-    )
-
-    const before = Date.now()
-    await handleWebhookEvent(paidCheckoutEvent('evt_lapsed', 'u_1'))
-
-    const call = prisma.user.update.mock.calls[0]![0]
-    expect(call.data.proExpiresAt.getTime()).toBeGreaterThanOrEqual(
-      before + PRO_TERM_MS,
-    )
+    await expect(
+      handleWebhookEvent(paidCheckoutEvent('evt_repeat', 'u_gone')),
+    ).resolves.toBeUndefined()
   })
 
   it('does not grant Pro while an async payment is still unpaid', async () => {
@@ -176,14 +149,10 @@ describe('handleWebhookEvent — paid checkout grants a Pro term', () => {
       },
     } as unknown as Stripe.Event)
 
-    expect(prisma.user.update).not.toHaveBeenCalled()
+    expect(prisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   it('grants Pro when the async payment later succeeds', async () => {
-    prisma.user.findUnique.mockResolvedValueOnce(
-      makeUser({ id: 'u_1', proExpiresAt: null }),
-    )
-
     await handleWebhookEvent({
       id: 'evt_async_ok',
       type: 'checkout.session.async_payment_succeeded',
@@ -196,16 +165,7 @@ describe('handleWebhookEvent — paid checkout grants a Pro term', () => {
       },
     } as unknown as Stripe.Event)
 
-    expect(prisma.user.update).toHaveBeenCalled()
-  })
-
-  it('logs and skips when the paying user no longer exists', async () => {
-    prisma.user.findUnique.mockResolvedValueOnce(null)
-
-    await expect(
-      handleWebhookEvent(paidCheckoutEvent('evt_ghost', 'u_gone')),
-    ).resolves.toBeUndefined()
-    expect(prisma.user.update).not.toHaveBeenCalled()
+    expect(prisma.user.updateMany).toHaveBeenCalled()
   })
 })
 
@@ -225,19 +185,20 @@ describe('createCheckoutSession', () => {
     expect(url).toBe('https://stripe.test/cs_x')
   })
 
-  it('allows buying again while a Pro term is still running (stacking)', async () => {
+  it('refuses checkout when the user already owns Pro', async () => {
     prisma.user.findUnique.mockResolvedValueOnce(
       makeUser({
         id: 'u_3',
         stripeCustomerId: 'cus_existing',
-        proExpiresAt: new Date(Date.now() + 86_400_000),
+        proPurchasedAt: new Date(),
       }),
     )
 
-    const url = await createCheckoutSession(
-      makeUser({ id: 'u_3' }) as Parameters<typeof createCheckoutSession>[0],
-    )
-    expect(url).toBe('https://stripe.test/cs_x')
+    await expect(
+      createCheckoutSession(
+        makeUser({ id: 'u_3' }) as Parameters<typeof createCheckoutSession>[0],
+      ),
+    ).rejects.toMatchObject({ statusCode: 409 })
   })
 })
 
@@ -266,7 +227,7 @@ function makeUser(
     email: string
     username: string
     stripeCustomerId: string | null
-    proExpiresAt: Date | null
+    proPurchasedAt: Date | null
   }> = {},
 ) {
   return {
@@ -277,7 +238,7 @@ function makeUser(
     emailVerifiedAt: null,
     password: 'hash',
     stripeCustomerId: null,
-    proExpiresAt: null,
+    proPurchasedAt: null,
     trialEndsAt: null,
     ...overrides,
   }

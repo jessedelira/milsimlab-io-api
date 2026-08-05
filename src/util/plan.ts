@@ -13,25 +13,22 @@ export function isInTrial(user: User, now: Date = new Date()): boolean {
 }
 
 /**
- * True while a purchased Pro term is still running. Pro is a one-time
- * purchase, not a subscription — each purchase extends proExpiresAt by one
- * term (see billing.service). When it passes, access lapses until the user
- * buys again.
+ * True once the user has bought Pro. Pro is a one-time lifetime purchase —
+ * it never expires (see billing.service applyProPurchase).
  */
-export function hasActivePro(user: User, now: Date = new Date()): boolean {
-  return (
-    user.proExpiresAt != null && user.proExpiresAt.getTime() > now.getTime()
-  )
+export function hasPro(user: User): boolean {
+  return user.proPurchasedAt != null
 }
 
 /**
  * The single gate that matters: may this user create/edit configs and use
  * paid features (workshop lookup, campaign guide, collections)? True during
- * the trial OR while a Pro term is running. When both lapse the account
- * drops to read-only — it can still view and export existing data.
+ * the trial or forever after buying Pro. When the trial lapses without a
+ * purchase the account drops to read-only — it can still view and export
+ * existing data.
  */
 export function hasFullAccess(user: User, now: Date = new Date()): boolean {
-  return hasActivePro(user, now) || isInTrial(user, now)
+  return hasPro(user) || isInTrial(user, now)
 }
 
 /**

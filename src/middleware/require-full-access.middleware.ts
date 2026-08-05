@@ -7,8 +7,8 @@ import { hasFullAccess } from '../util/plan.js'
 
 /**
  * Must be used AFTER requireUserSession. Rejects read-only users (trial
- * lapsed and no running Pro term) with 402 so the client can route them
- * to checkout. Users in their trial window or with active Pro pass through.
+ * lapsed and Pro never bought) with 402 so the client can route them to
+ * checkout. Users in their trial window or who own Pro pass through.
  */
 export const requireFullAccess = createMiddleware<{
   Variables: { user: User }

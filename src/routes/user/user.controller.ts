@@ -65,7 +65,7 @@ userRoute.post(
         email: updated.email,
         emailVerifiedAt: updated.emailVerifiedAt,
         dateCreated: updated.dateCreated,
-        proExpiresAt: updated.proExpiresAt,
+        proPurchasedAt: updated.proPurchasedAt,
         trialEndsAt: updated.trialEndsAt,
       },
     })
