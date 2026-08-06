@@ -22,6 +22,11 @@ model User {
   // bought Pro (access then depends on the trial window); set = Pro forever,
   // stamped with the purchase time (see util/plan.ts and billing.service).
   proPurchasedAt        DateTime?                 @map("pro_purchased_at")
+  // Optional Supporter subscription ($10/year): priority support and direct
+  // feature requests. Does not gate app features. Active while now <
+  // supporterUntil; each renewal pushes it to the new period end.
+  supporterUntil        DateTime?                 @map("supporter_until")
+  stripeSubscriptionId  String?                   @unique @map("stripe_subscription_id")
   // No-card trial window. Set to sign-up + 14 days on registration. When this
   // passes (and no active subscription), the account drops to read-only.
   trialEndsAt           DateTime?                 @map("trial_ends_at")

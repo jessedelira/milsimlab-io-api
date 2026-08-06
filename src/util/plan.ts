@@ -21,6 +21,17 @@ export function hasPro(user: User): boolean {
 }
 
 /**
+ * True while the optional Supporter subscription's paid period is running.
+ * Supporter does not gate app features — it buys priority support and direct
+ * feature requests (see billing.service syncSupporterSubscription).
+ */
+export function isSupporter(user: User, now: Date = new Date()): boolean {
+  return (
+    user.supporterUntil != null && user.supporterUntil.getTime() > now.getTime()
+  )
+}
+
+/**
  * The single gate that matters: may this user create/edit configs and use
  * paid features (workshop lookup, campaign guide, collections)? True during
  * the trial or forever after buying Pro. When the trial lapses without a

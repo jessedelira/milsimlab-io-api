@@ -5,13 +5,35 @@ import { requireUserSession } from '../../middleware/require-user-session.middle
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
 import { stripe } from '../../util/stripe.js'
-import { createCheckoutSession, handleWebhookEvent } from './billing.service.js'
+import {
+  createCheckoutSession,
+  createPortalSession,
+  createSupporterCheckoutSession,
+  handleWebhookEvent,
+} from './billing.service.js'
 
 export const billingRoute = new Hono().basePath('billing')
 
 billingRoute.post('/create-checkout-session', requireUserSession, async (c) => {
   const user = c.get('user')
   const url = await createCheckoutSession(user)
+  return c.json({ url })
+})
+
+billingRoute.post(
+  '/create-supporter-checkout-session',
+  requireUserSession,
+  async (c) => {
+    const user = c.get('user')
+    const url = await createSupporterCheckoutSession(user)
+    return c.json({ url })
+  },
+)
+
+// Billing portal: where Supporters update their card or cancel.
+billingRoute.post('/create-portal-session', requireUserSession, async (c) => {
+  const user = c.get('user')
+  const url = await createPortalSession(user)
   return c.json({ url })
 })
 

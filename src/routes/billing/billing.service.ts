@@ -2,10 +2,15 @@ import type Stripe from 'stripe'
 
 import { Prisma } from '../../../generated/prisma/client.js'
 import type { User } from '../../../generated/prisma/client.js'
-import { APP_URL, stripePriceId } from '../../config/stripe.config.js'
+import {
+  APP_URL,
+  stripePriceId,
+  stripeSupporterPriceId,
+} from '../../config/stripe.config.js'
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
+import { isSupporter } from '../../util/plan.js'
 import { stripe } from '../../util/stripe.js'
 
 /* ===========================================================
@@ -55,6 +60,74 @@ export async function createCheckoutSession(user: User): Promise<string> {
       HTTP_STATUS.INTERNAL_SERVER_ERROR,
     )
   }
+  return session.url
+}
+
+/**
+ * Starts the optional Supporter subscription ($10/year): priority support
+ * and direct feature requests. mode: 'subscription' — renews yearly until
+ * canceled (via the billing portal). Refused while a Supporter period is
+ * already running.
+ */
+export async function createSupporterCheckoutSession(
+  user: User,
+): Promise<string> {
+  const priceId = stripeSupporterPriceId()
+  if (!priceId) {
+    throw new AppError(
+      'No Stripe price configured for Supporter.',
+      HTTP_STATUS.INTERNAL_SERVER_ERROR,
+    )
+  }
+
+  const fresh = await prisma.user.findUnique({ where: { id: user.id } })
+  if (!fresh) {
+    throw new AppError('User not found.', HTTP_STATUS.NOT_FOUND)
+  }
+  if (isSupporter(fresh)) {
+    throw new AppError(
+      'You already have an active Supporter subscription.',
+      HTTP_STATUS.CONFLICT,
+    )
+  }
+
+  const customerId = await getOrCreateCustomerId(fresh)
+
+  const session = await stripe().checkout.sessions.create({
+    mode: 'subscription',
+    customer: customerId,
+    line_items: [{ price: priceId, quantity: 1 }],
+    success_url: `${APP_URL}/checkout/done?status=success&plan=supporter&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${APP_URL}/checkout/done?status=cancel`,
+    client_reference_id: fresh.id,
+    metadata: { userId: fresh.id },
+    // Stamped onto the Subscription itself so every later
+    // customer.subscription.* event carries the user id.
+    subscription_data: { metadata: { userId: fresh.id } },
+  })
+
+  if (!session.url) {
+    throw new AppError(
+      'Stripe did not return a checkout URL.',
+      HTTP_STATUS.INTERNAL_SERVER_ERROR,
+    )
+  }
+  return session.url
+}
+
+/**
+ * Stripe Billing Portal session — where Supporters update their card or
+ * cancel. Only meaningful for users who have a Stripe Customer.
+ */
+export async function createPortalSession(user: User): Promise<string> {
+  const fresh = await prisma.user.findUnique({ where: { id: user.id } })
+  if (!fresh?.stripeCustomerId) {
+    throw new AppError('No billing record to manage.', HTTP_STATUS.NOT_FOUND)
+  }
+  const session = await stripe().billingPortal.sessions.create({
+    customer: fresh.stripeCustomerId,
+    return_url: `${APP_URL}/profile`,
+  })
   return session.url
 }
 
@@ -138,6 +211,16 @@ export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
   switch (event.type) {
     case 'checkout.session.completed': {
       const session = event.data.object
+      // Supporter checkouts (mode: 'subscription') are activated by the
+      // customer.subscription.* events, not here — the session completing
+      // says nothing about the subscription's ongoing state.
+      if (session.mode !== 'payment') {
+        logBilling({
+          message: 'subscription checkout completed',
+          sessionId: session.id,
+        })
+        return
+      }
       // Card payments are 'paid' immediately. Delayed methods (bank debits
       // etc.) complete as 'unpaid' and settle later via
       // checkout.session.async_payment_succeeded.
@@ -152,7 +235,15 @@ export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
       return
     }
     case 'checkout.session.async_payment_succeeded': {
-      await handlePaidCheckout(event.data.object)
+      if (event.data.object.mode === 'payment') {
+        await handlePaidCheckout(event.data.object)
+      }
+      return
+    }
+    case 'customer.subscription.created':
+    case 'customer.subscription.updated':
+    case 'customer.subscription.deleted': {
+      await syncSupporterSubscription(event.data.object)
       return
     }
     case 'checkout.session.async_payment_failed': {
@@ -204,6 +295,63 @@ async function applyProPurchase(userId: string): Promise<void> {
   }
 
   logBilling({ message: 'pro purchase applied', userId })
+}
+
+/**
+ * Mirrors the Supporter subscription's state onto the user. Active or
+ * trialing → access until the current period end (renewals arrive as
+ * customer.subscription.updated with a new period end). Any other status
+ * (canceled, unpaid, incomplete…) → access ends now.
+ */
+async function syncSupporterSubscription(
+  subscription: Stripe.Subscription,
+): Promise<void> {
+  const userId =
+    subscription.metadata?.['userId'] ??
+    (await userIdForCustomer(subscription.customer))
+  if (!userId) {
+    logBilling({
+      message: 'subscription event for unknown user',
+      subscriptionId: subscription.id,
+    })
+    return
+  }
+
+  const status = subscription.status
+  const isActive = status === 'active' || status === 'trialing'
+  // current_period_end lives on the first item in newer Stripe SDKs; fall
+  // back to the top-level shape for older payload variants.
+  const periodEndUnix =
+    subscription.items.data[0]?.current_period_end ??
+    (subscription as unknown as { current_period_end?: number })
+      .current_period_end ??
+    null
+
+  const supporterUntil =
+    isActive && periodEndUnix ? new Date(periodEndUnix * 1000) : new Date()
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: { supporterUntil, stripeSubscriptionId: subscription.id },
+  })
+
+  logBilling({
+    message: 'supporter subscription synced',
+    userId,
+    subscriptionId: subscription.id,
+    status,
+    supporterUntil: supporterUntil.toISOString(),
+  })
+}
+
+async function userIdForCustomer(
+  customer: Stripe.Subscription['customer'],
+): Promise<string | null> {
+  const customerId = typeof customer === 'string' ? customer : customer.id
+  const user = await prisma.user.findUnique({
+    where: { stripeCustomerId: customerId },
+  })
+  return user?.id ?? null
 }
 
 /* ===========================================================
