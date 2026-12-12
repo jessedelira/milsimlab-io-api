@@ -19,7 +19,7 @@
    $ git clone https://github.com/jessedelira/milsimlab-io-api.git
    ```
 
-2. Create database container (postgres database)
+2. Start PostgreSQL and MinIO for local development. The one-shot `minio-bootstrap` service uses the AWS CLI to create `milsimlab-assets` if missing. An `Exited (0)` status for that service is expected.
 
    ```sh
    $ docker compose up -d
