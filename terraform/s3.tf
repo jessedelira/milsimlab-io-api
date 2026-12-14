@@ -15,7 +15,8 @@ provider "aws" {
 }
 
 resource "aws_s3_bucket" "public_assets" {
-  bucket = "milsimlab-io-public-assets-example"
+  bucket        = "milsimlab-io-public-assets-example"
+  force_destroy = true
 }
 
 # Disable every Block Public Access safeguard on the bucket.
