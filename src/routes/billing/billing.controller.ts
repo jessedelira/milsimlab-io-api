@@ -2,33 +2,25 @@ import { Hono } from 'hono'
 import type Stripe from 'stripe'
 
 import { requireUserSession } from '../../middleware/require-user-session.middleware.js'
+import type { AppEnv } from '../../types/app-env.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
 import { stripe } from '../../util/stripe.js'
 import {
   createCheckoutSession,
   createPortalSession,
-  createSupporterCheckoutSession,
   handleWebhookEvent,
 } from './billing.service.js'
 
-export const billingRoute = new Hono().basePath('billing')
+export const billingRoute = new Hono<AppEnv>().basePath('billing')
 
+// Supporter subscription ($10/year). The app itself is free; this is a
+// donation-style badge that can later unlock perks.
 billingRoute.post('/create-checkout-session', requireUserSession, async (c) => {
   const user = c.get('user')
   const url = await createCheckoutSession(user)
   return c.json({ url })
 })
-
-billingRoute.post(
-  '/create-supporter-checkout-session',
-  requireUserSession,
-  async (c) => {
-    const user = c.get('user')
-    const url = await createSupporterCheckoutSession(user)
-    return c.json({ url })
-  },
-)
 
 // Billing portal: where Supporters update their card or cancel.
 billingRoute.post('/create-portal-session', requireUserSession, async (c) => {

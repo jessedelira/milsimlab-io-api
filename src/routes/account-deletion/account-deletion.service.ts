@@ -62,8 +62,11 @@ export async function deleteAllUserAccountInformation(
     where: { userId: deleteAccountDto.userId },
   })
 
+  // Select only public fields — the response is echoed to the client and must
+  // never include the password hash or Stripe identifiers.
   const deletedUser = await prisma.user.delete({
     where: { id: deleteAccountDto.userId },
+    select: { id: true, username: true, email: true },
   })
 
   const allDeletedData: DeleteAccountResponseDto = {

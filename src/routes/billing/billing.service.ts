@@ -2,11 +2,7 @@ import type Stripe from 'stripe'
 
 import { Prisma } from '../../../generated/prisma/client.js'
 import type { User } from '../../../generated/prisma/client.js'
-import {
-  APP_URL,
-  stripePriceId,
-  stripeSupporterPriceId,
-} from '../../config/stripe.config.js'
+import { APP_URL, stripeSupporterPriceId } from '../../config/stripe.config.js'
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
@@ -18,60 +14,11 @@ import { stripe } from '../../util/stripe.js'
  * =========================================================== */
 
 /**
- * Starts a one-time Pro purchase. mode: 'payment' — a single charge, no
- * subscription and no card kept on file. Pro is a lifetime unlock, so a user
- * who already owns it is refused rather than allowed to pay twice for
- * nothing.
+ * Starts the Supporter subscription ($10/year): a badge that supports the
+ * project and can unlock perks later. The app itself is free for everyone.
+ * mode: 'subscription' — renews yearly until canceled via the portal.
  */
 export async function createCheckoutSession(user: User): Promise<string> {
-  const priceId = stripePriceId()
-  if (!priceId) {
-    throw new AppError(
-      'No Stripe price configured for Pro.',
-      HTTP_STATUS.INTERNAL_SERVER_ERROR,
-    )
-  }
-
-  // Re-read the user so we're not making decisions on stale session-cached
-  // data (e.g., they may have purchased in another tab).
-  const fresh = await prisma.user.findUnique({ where: { id: user.id } })
-  if (!fresh) {
-    throw new AppError('User not found.', HTTP_STATUS.NOT_FOUND)
-  }
-  if (fresh.proPurchasedAt) {
-    throw new AppError('You already have Pro.', HTTP_STATUS.CONFLICT)
-  }
-
-  const customerId = await getOrCreateCustomerId(fresh)
-
-  const session = await stripe().checkout.sessions.create({
-    mode: 'payment',
-    customer: customerId,
-    line_items: [{ price: priceId, quantity: 1 }],
-    success_url: `${APP_URL}/checkout/done?status=success&session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${APP_URL}/checkout/done?status=cancel`,
-    client_reference_id: fresh.id,
-    metadata: { userId: fresh.id },
-  })
-
-  if (!session.url) {
-    throw new AppError(
-      'Stripe did not return a checkout URL.',
-      HTTP_STATUS.INTERNAL_SERVER_ERROR,
-    )
-  }
-  return session.url
-}
-
-/**
- * Starts the optional Supporter subscription ($10/year): priority support
- * and direct feature requests. mode: 'subscription' — renews yearly until
- * canceled (via the billing portal). Refused while a Supporter period is
- * already running.
- */
-export async function createSupporterCheckoutSession(
-  user: User,
-): Promise<string> {
   const priceId = stripeSupporterPriceId()
   if (!priceId) {
     throw new AppError(
@@ -97,7 +44,7 @@ export async function createSupporterCheckoutSession(
     mode: 'subscription',
     customer: customerId,
     line_items: [{ price: priceId, quantity: 1 }],
-    success_url: `${APP_URL}/checkout/done?status=success&plan=supporter&session_id={CHECKOUT_SESSION_ID}`,
+    success_url: `${APP_URL}/checkout/done?status=success&session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${APP_URL}/checkout/done?status=cancel`,
     client_reference_id: fresh.id,
     metadata: { userId: fresh.id },
@@ -210,34 +157,13 @@ export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
 
   switch (event.type) {
     case 'checkout.session.completed': {
-      const session = event.data.object
-      // Supporter checkouts (mode: 'subscription') are activated by the
-      // customer.subscription.* events, not here — the session completing
-      // says nothing about the subscription's ongoing state.
-      if (session.mode !== 'payment') {
-        logBilling({
-          message: 'subscription checkout completed',
-          sessionId: session.id,
-        })
-        return
-      }
-      // Card payments are 'paid' immediately. Delayed methods (bank debits
-      // etc.) complete as 'unpaid' and settle later via
-      // checkout.session.async_payment_succeeded.
-      if (session.payment_status === 'paid') {
-        await handlePaidCheckout(session)
-      } else {
-        logBilling({
-          message: 'checkout completed, awaiting async payment',
-          sessionId: session.id,
-        })
-      }
-      return
-    }
-    case 'checkout.session.async_payment_succeeded': {
-      if (event.data.object.mode === 'payment') {
-        await handlePaidCheckout(event.data.object)
-      }
+      // Subscription checkouts are activated by the customer.subscription.*
+      // events below — the session completing says nothing about the
+      // subscription's ongoing state.
+      logBilling({
+        message: 'checkout completed',
+        sessionId: event.data.object.id,
+      })
       return
     }
     case 'customer.subscription.created':
@@ -246,13 +172,17 @@ export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
       await syncSupporterSubscription(event.data.object)
       return
     }
-    case 'checkout.session.async_payment_failed': {
-      const session = event.data.object
+    case 'invoice.payment_failed': {
+      const invoice = event.data.object
       logBilling({
-        message: 'async payment failed',
+        message: 'invoice payment failed',
         stripeEventId: event.id,
-        sessionId: session.id,
-        userId: session.client_reference_id ?? session.metadata?.['userId'],
+        customerId:
+          typeof invoice.customer === 'string'
+            ? invoice.customer
+            : invoice.customer?.id,
+        invoiceId: invoice.id,
+        amountDue: invoice.amount_due,
       })
       return
     }
@@ -262,46 +192,11 @@ export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
   }
 }
 
-async function handlePaidCheckout(
-  session: Stripe.Checkout.Session,
-): Promise<void> {
-  const userId = session.client_reference_id ?? session.metadata?.['userId']
-  if (!userId) {
-    logBilling({
-      message: 'paid checkout session missing userId',
-      sessionId: session.id,
-    })
-    return
-  }
-  await applyProPurchase(userId)
-}
-
-/**
- * Grants lifetime Pro, stamped with the purchase time. Idempotent: a repeat
- * grant (duplicate webhook delivery) keeps the original timestamp.
- */
-async function applyProPurchase(userId: string): Promise<void> {
-  const result = await prisma.user.updateMany({
-    where: { id: userId, proPurchasedAt: null },
-    data: { proPurchasedAt: new Date() },
-  })
-
-  if (result.count === 0) {
-    logBilling({
-      message: 'paid checkout for unknown or already-Pro user',
-      userId,
-    })
-    return
-  }
-
-  logBilling({ message: 'pro purchase applied', userId })
-}
-
 /**
  * Mirrors the Supporter subscription's state onto the user. Active or
- * trialing → access until the current period end (renewals arrive as
- * customer.subscription.updated with a new period end). Any other status
- * (canceled, unpaid, incomplete…) → access ends now.
+ * trialing → supporter until the current period end (renewals arrive as
+ * customer.subscription.updated with a new period end). Deleted/canceled/
+ * unpaid → the badge is removed.
  */
 async function syncSupporterSubscription(
   subscription: Stripe.Subscription,
@@ -328,11 +223,14 @@ async function syncSupporterSubscription(
     null
 
   const supporterUntil =
-    isActive && periodEndUnix ? new Date(periodEndUnix * 1000) : new Date()
+    isActive && periodEndUnix ? new Date(periodEndUnix * 1000) : null
 
   await prisma.user.update({
     where: { id: userId },
-    data: { supporterUntil, stripeSubscriptionId: subscription.id },
+    data: {
+      supporterUntil,
+      stripeSubscriptionId: isActive ? subscription.id : null,
+    },
   })
 
   logBilling({
@@ -340,7 +238,7 @@ async function syncSupporterSubscription(
     userId,
     subscriptionId: subscription.id,
     status,
-    supporterUntil: supporterUntil.toISOString(),
+    supporterUntil: supporterUntil?.toISOString() ?? null,
   })
 }
 

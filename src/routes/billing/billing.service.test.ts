@@ -1,5 +1,5 @@
 import type Stripe from 'stripe'
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Prisma } from '../../../generated/prisma/client.js'
 
@@ -33,19 +33,14 @@ vi.mock('../../config/stripe.config.js', async (importOriginal) => {
     await importOriginal<typeof import('../../config/stripe.config.js')>()
   return {
     ...actual,
-    stripePriceId: () => 'price_pro_test',
     stripeSupporterPriceId: () => 'price_supporter_test',
     APP_URL: 'http://localhost:3000',
   }
 })
 
 // Import AFTER mocks so the mocked modules are bound.
-const {
-  createCheckoutSession,
-  createPortalSession,
-  createSupporterCheckoutSession,
-  handleWebhookEvent,
-} = await import('./billing.service.js')
+const { createCheckoutSession, createPortalSession, handleWebhookEvent } =
+  await import('./billing.service.js')
 const { prisma } = (await import('../../db/prisma.js')) as unknown as {
   prisma: {
     user: {
@@ -73,19 +68,17 @@ describe('handleWebhookEvent — idempotency', () => {
   it('processes a new event', async () => {
     await handleWebhookEvent({
       id: 'evt_1',
-      type: 'checkout.session.async_payment_failed',
-      data: { object: { id: 'cs_x', metadata: { userId: 'u_1' } } },
+      type: 'invoice.payment_failed',
+      data: { object: { id: 'in_1', customer: 'cus_1' } },
     } as unknown as Stripe.Event)
 
     expect(prisma.processedStripeEvent.create).toHaveBeenCalledWith({
-      data: { eventId: 'evt_1', type: 'checkout.session.async_payment_failed' },
+      data: { eventId: 'evt_1', type: 'invoice.payment_failed' },
     })
-    // No user-state write for a failed payment (logging only).
-    expect(prisma.user.updateMany).not.toHaveBeenCalled()
+    expect(prisma.user.update).not.toHaveBeenCalled()
   })
 
   it('skips a duplicate event without re-dispatching', async () => {
-    // Stripe-style duplicate: PK unique violation
     prisma.processedStripeEvent.create.mockRejectedValueOnce(
       new Prisma.PrismaClientKnownRequestError('dup', {
         code: 'P2002',
@@ -93,22 +86,23 @@ describe('handleWebhookEvent — idempotency', () => {
       }),
     )
 
-    await handleWebhookEvent({
-      id: 'evt_dup',
-      type: 'checkout.session.completed',
-      data: { object: { id: 'cs_x', mode: 'payment', payment_status: 'paid' } },
-    } as unknown as Stripe.Event)
+    await handleWebhookEvent(
+      subscriptionEvent('evt_dup', {
+        status: 'active',
+        periodEnd: Math.floor(Date.now() / 1000) + 1000,
+      }),
+    )
 
-    expect(prisma.user.updateMany).not.toHaveBeenCalled()
+    expect(prisma.user.update).not.toHaveBeenCalled()
   })
 })
 
 /* ===========================================================
- * Unknown event types
+ * Unknown / non-state events
  * =========================================================== */
 
-describe('handleWebhookEvent — unknown types', () => {
-  it('ignores event types we do not handle without throwing', async () => {
+describe('handleWebhookEvent — events that do not change user state', () => {
+  it('ignores event types we do not handle', async () => {
     await expect(
       handleWebhookEvent({
         id: 'evt_unknown',
@@ -116,129 +110,33 @@ describe('handleWebhookEvent — unknown types', () => {
         data: { object: {} },
       } as unknown as Stripe.Event),
     ).resolves.toBeUndefined()
-    expect(prisma.user.updateMany).not.toHaveBeenCalled()
-  })
-})
-
-/* ===========================================================
- * Granting Pro on paid checkout
- * =========================================================== */
-
-describe('handleWebhookEvent — paid checkout grants lifetime Pro', () => {
-  it('stamps proPurchasedAt with the purchase time on first purchase', async () => {
-    const before = Date.now()
-    await handleWebhookEvent(paidCheckoutEvent('evt_paid', 'u_1'))
-    const after = Date.now()
-
-    const call = prisma.user.updateMany.mock.calls[0]![0]
-    // Conditional write: only grants when Pro is not already owned, so a
-    // duplicate delivery keeps the original timestamp.
-    expect(call.where).toEqual({ id: 'u_1', proPurchasedAt: null })
-    const granted = call.data.proPurchasedAt.getTime()
-    expect(granted).toBeGreaterThanOrEqual(before)
-    expect(granted).toBeLessThanOrEqual(after)
+    expect(prisma.user.update).not.toHaveBeenCalled()
   })
 
-  it('is a no-op when the user already owns Pro or does not exist', async () => {
-    prisma.user.updateMany.mockResolvedValueOnce({ count: 0 })
-
-    await expect(
-      handleWebhookEvent(paidCheckoutEvent('evt_repeat', 'u_gone')),
-    ).resolves.toBeUndefined()
-  })
-
-  it('does not grant Pro while an async payment is still unpaid', async () => {
+  it('does not touch the user for a completed checkout session', async () => {
+    // Subscription state is driven by customer.subscription.* events.
     await handleWebhookEvent({
-      id: 'evt_unpaid',
-      type: 'checkout.session.completed',
-      data: {
-        object: {
-          id: 'cs_x',
-          mode: 'payment',
-          payment_status: 'unpaid',
-          client_reference_id: 'u_1',
-        },
-      },
-    } as unknown as Stripe.Event)
-
-    expect(prisma.user.updateMany).not.toHaveBeenCalled()
-  })
-
-  it('grants Pro when the async payment later succeeds', async () => {
-    await handleWebhookEvent({
-      id: 'evt_async_ok',
-      type: 'checkout.session.async_payment_succeeded',
-      data: {
-        object: {
-          id: 'cs_x',
-          mode: 'payment',
-          payment_status: 'paid',
-          client_reference_id: 'u_1',
-        },
-      },
-    } as unknown as Stripe.Event)
-
-    expect(prisma.user.updateMany).toHaveBeenCalled()
-  })
-})
-
-/* ===========================================================
- * Checkout session creation
- * =========================================================== */
-
-describe('createCheckoutSession', () => {
-  it('returns the Stripe checkout URL', async () => {
-    prisma.user.findUnique.mockResolvedValueOnce(
-      makeUser({ id: 'u_2', stripeCustomerId: 'cus_existing' }),
-    )
-
-    const url = await createCheckoutSession(
-      makeUser({ id: 'u_2' }) as Parameters<typeof createCheckoutSession>[0],
-    )
-    expect(url).toBe('https://stripe.test/cs_x')
-  })
-
-  it('refuses checkout when the user already owns Pro', async () => {
-    prisma.user.findUnique.mockResolvedValueOnce(
-      makeUser({
-        id: 'u_3',
-        stripeCustomerId: 'cus_existing',
-        proPurchasedAt: new Date(),
-      }),
-    )
-
-    await expect(
-      createCheckoutSession(
-        makeUser({ id: 'u_3' }) as Parameters<typeof createCheckoutSession>[0],
-      ),
-    ).rejects.toMatchObject({ statusCode: 409 })
-  })
-})
-
-/* ===========================================================
- * Supporter subscription
- * =========================================================== */
-
-describe('handleWebhookEvent — supporter subscription sync', () => {
-  it('does not grant Pro for a completed subscription-mode checkout', async () => {
-    await handleWebhookEvent({
-      id: 'evt_sub_checkout',
+      id: 'evt_checkout',
       type: 'checkout.session.completed',
       data: {
         object: {
           id: 'cs_sub',
           mode: 'subscription',
-          payment_status: 'paid',
           client_reference_id: 'u_1',
         },
       },
     } as unknown as Stripe.Event)
 
-    expect(prisma.user.updateMany).not.toHaveBeenCalled()
     expect(prisma.user.update).not.toHaveBeenCalled()
   })
+})
 
-  it('grants supporter until the period end for an active subscription', async () => {
+/* ===========================================================
+ * Supporter subscription sync
+ * =========================================================== */
+
+describe('handleWebhookEvent — supporter subscription sync', () => {
+  it('sets supporterUntil to the period end for an active subscription', async () => {
     const periodEnd = Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60
     await handleWebhookEvent(
       subscriptionEvent('evt_sub_active', { status: 'active', periodEnd }),
@@ -250,20 +148,29 @@ describe('handleWebhookEvent — supporter subscription sync', () => {
     expect(call.data.supporterUntil.getTime()).toBe(periodEnd * 1000)
   })
 
-  it('ends supporter access now when the subscription is canceled', async () => {
-    const periodEnd = Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60
-    const before = Date.now()
+  it('treats a trialing subscription as active', async () => {
+    const periodEnd = Math.floor(Date.now() / 1000) + 1000
+    await handleWebhookEvent(
+      subscriptionEvent('evt_sub_trial', { status: 'trialing', periodEnd }),
+    )
+
+    expect(prisma.user.update.mock.calls[0]![0].data.supporterUntil).toEqual(
+      new Date(periodEnd * 1000),
+    )
+  })
+
+  it('clears the badge when the subscription is deleted', async () => {
     await handleWebhookEvent(
       subscriptionEvent('evt_sub_del', {
         status: 'canceled',
-        periodEnd,
+        periodEnd: Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60,
         type: 'customer.subscription.deleted',
       }),
     )
 
-    const call = prisma.user.update.mock.calls[0]![0]
-    expect(call.data.supporterUntil.getTime()).toBeGreaterThanOrEqual(before)
-    expect(call.data.supporterUntil.getTime()).toBeLessThanOrEqual(Date.now())
+    const data = prisma.user.update.mock.calls[0]![0].data
+    expect(data.supporterUntil).toBeNull()
+    expect(data.stripeSubscriptionId).toBeNull()
   })
 
   it('falls back to the customer id when metadata has no userId', async () => {
@@ -298,16 +205,18 @@ describe('handleWebhookEvent — supporter subscription sync', () => {
   })
 })
 
-describe('createSupporterCheckoutSession', () => {
+/* ===========================================================
+ * Checkout + portal
+ * =========================================================== */
+
+describe('createCheckoutSession', () => {
   it('returns the Stripe checkout URL', async () => {
     prisma.user.findUnique.mockResolvedValueOnce(
       makeUser({ id: 'u_4', stripeCustomerId: 'cus_existing' }),
     )
 
-    const url = await createSupporterCheckoutSession(
-      makeUser({ id: 'u_4' }) as Parameters<
-        typeof createSupporterCheckoutSession
-      >[0],
+    const url = await createCheckoutSession(
+      makeUser({ id: 'u_4' }) as Parameters<typeof createCheckoutSession>[0],
     )
     expect(url).toBe('https://stripe.test/cs_x')
   })
@@ -322,10 +231,8 @@ describe('createSupporterCheckoutSession', () => {
     )
 
     await expect(
-      createSupporterCheckoutSession(
-        makeUser({ id: 'u_5' }) as Parameters<
-          typeof createSupporterCheckoutSession
-        >[0],
+      createCheckoutSession(
+        makeUser({ id: 'u_5' }) as Parameters<typeof createCheckoutSession>[0],
       ),
     ).rejects.toMatchObject({ statusCode: 409 })
   })
@@ -382,29 +289,12 @@ function subscriptionEvent(
   } as unknown as Stripe.Event
 }
 
-function paidCheckoutEvent(eventId: string, userId: string): Stripe.Event {
-  return {
-    id: eventId,
-    type: 'checkout.session.completed',
-    data: {
-      object: {
-        id: 'cs_test',
-        mode: 'payment',
-        payment_status: 'paid',
-        client_reference_id: userId,
-        metadata: { userId },
-      },
-    },
-  } as unknown as Stripe.Event
-}
-
 function makeUser(
   overrides: Partial<{
     id: string
     email: string
     username: string
     stripeCustomerId: string | null
-    proPurchasedAt: Date | null
     supporterUntil: Date | null
   }> = {},
 ) {
@@ -416,10 +306,8 @@ function makeUser(
     emailVerifiedAt: null,
     password: 'hash',
     stripeCustomerId: null,
-    proPurchasedAt: null,
     supporterUntil: null,
     stripeSubscriptionId: null,
-    trialEndsAt: null,
     ...overrides,
   }
 }

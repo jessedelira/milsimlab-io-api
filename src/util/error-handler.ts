@@ -1,7 +1,8 @@
-import { type Context } from 'hono'
+import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
-import { ZodError } from 'zod'
+import { z, ZodError } from 'zod'
 
+import { Prisma } from '../../generated/prisma/client.js'
 import { HTTP_STATUS } from './http-status.enum.js'
 
 export class AppError extends Error {
@@ -34,7 +35,7 @@ function mapHTTPExceptionStatus(status: number): HTTP_STATUS {
 // Error handlers - separated by type
 function handleZodError(error: ZodError, c: Context) {
   return c.json<ErrorResponse>(
-    { error: 'Validation failed', details: error.message },
+    { error: 'Validation failed', details: z.flattenError(error) },
     HTTP_STATUS.BAD_REQUEST,
   )
 }
@@ -57,19 +58,87 @@ function handleUnknownError(_error: Error, c: Context) {
   )
 }
 
-// Structured logging
+// Human-readable logging: one header line, then the (possibly multi-line)
+// message, an actionable hint, and a stack only for real server errors.
+function statusOf(error: Error): HTTP_STATUS {
+  if (error instanceof AppError) return error.statusCode
+  if (error instanceof HTTPException) {
+    return mapHTTPExceptionStatus(error.status)
+  }
+  if (error instanceof ZodError) return HTTP_STATUS.BAD_REQUEST
+  return HTTP_STATUS.INTERNAL_SERVER_ERROR
+}
+
+function firstAppFrame(stack?: string): string | undefined {
+  return stack
+    ?.split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.includes('/src/') && !line.includes('node_modules'))
+}
+
+// `error.stack` starts with "Name: message" (which may be multi-line for
+// Prisma). Drop that prefix and keep only the `at ...` frames.
+function stackFrames(error: Error): string | undefined {
+  const lines = error.stack?.split('\n')
+  if (!lines) return
+  const firstFrame = lines.findIndex((line) => /^\s+at /.test(line))
+  return firstFrame === -1 ? undefined : lines.slice(firstFrame).join('\n')
+}
+
+function formatCause(cause: unknown): string {
+  if (cause instanceof Error) return cause.message
+  if (typeof cause === 'string') return cause
+  return JSON.stringify(cause)
+}
+
+function hintFor(error: Error): string | undefined {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return
+  switch (error.code) {
+    case 'P2022':
+      return 'Database schema is out of date. Run `npm run migrate:dev`.'
+    case 'P1001':
+      return 'Cannot reach the database. Is Postgres running (`docker compose up -d`)?'
+    case 'P2002':
+      return 'Unique constraint violated. The value is already in use.'
+    default:
+      return `Prisma error code ${error.code}. See https://pris.ly/d/error-reference.`
+  }
+}
+
 function logError(error: Error, c: Context) {
-  const logData = {
-    timestamp: new Date().toISOString(),
-    path: c.req.path,
-    method: c.req.method,
-    errorType: error.constructor.name,
-    message: error.message,
-    cause: error.cause,
-    stack: error.stack,
+  const status = statusOf(error)
+  const time = new Date().toISOString().slice(11, 19)
+
+  console.error(
+    `\n[${time}] ${c.req.method} ${c.req.path} -> ${status} ${error.constructor.name}`,
+  )
+
+  // Prisma puts a multi-line code snippet in `message`; keep the newlines
+  // readable instead of escaping them into one giant JSON line.
+  const message = error.message.trim()
+  if (message) {
+    console.error(
+      message
+        .split('\n')
+        .map((line) => (line ? `  ${line}` : ''))
+        .join('\n'),
+    )
   }
 
-  console.error('[Error Handler]:', JSON.stringify(logData, null, 2))
+  if (error.cause !== undefined) {
+    console.error(`  cause: ${formatCause(error.cause)}`)
+  }
+
+  const hint = hintFor(error)
+  if (hint) console.error(`  hint: ${hint}`)
+
+  if (status >= 500) {
+    const stack = stackFrames(error)
+    if (stack) console.error(stack)
+  } else {
+    const frame = firstAppFrame(error.stack)
+    if (frame) console.error(`  ${frame}`)
+  }
 }
 
 // Main error handler

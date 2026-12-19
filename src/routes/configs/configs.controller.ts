@@ -1,11 +1,11 @@
-import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
 
-import { requireFullAccess } from '../../middleware/require-full-access.middleware.js'
 import { requireUserSession } from '../../middleware/require-user-session.middleware.js'
 import { requireVerifiedEmail } from '../../middleware/require-verified-email.middleware.js'
+import type { AppEnv } from '../../types/app-env.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
+import { validator } from '../../util/validator.js'
 import {
   createConfig,
   deleteConfig,
@@ -17,18 +17,12 @@ import {
   listRevisions,
   updateConfig,
 } from './configs.service.js'
-import {
-  type CreateConfigDto,
-  CreateConfigSchema,
-} from './dto/create-config.dto.js'
-import {
-  type UpdateConfigDto,
-  UpdateConfigSchema,
-} from './dto/update-config.dto.js'
+import { CreateConfigSchema } from './dto/create-config.dto.js'
+import { UpdateConfigSchema } from './dto/update-config.dto.js'
 
 const idParam = z.object({ id: z.string().min(1) })
 
-export const configsRoute = new Hono().basePath('configs')
+export const configsRoute = new Hono<AppEnv>().basePath('configs')
 
 configsRoute.get('/', requireUserSession, requireVerifiedEmail, async (c) => {
   const user = c.get('user')
@@ -40,7 +34,7 @@ configsRoute.get(
   '/:id',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
+  validator('param', idParam),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
@@ -53,10 +47,10 @@ configsRoute.post(
   '/',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('json', CreateConfigSchema),
+  validator('json', CreateConfigSchema),
   async (c) => {
     const user = c.get('user')
-    const dto: CreateConfigDto = c.req.valid('json')
+    const dto = c.req.valid('json')
     const config = await createConfig(user, dto)
     return c.json({ config }, HTTP_STATUS.CREATED)
   },
@@ -66,12 +60,12 @@ configsRoute.put(
   '/:id',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
-  zValidator('json', UpdateConfigSchema),
+  validator('param', idParam),
+  validator('json', UpdateConfigSchema),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
-    const dto: UpdateConfigDto = c.req.valid('json')
+    const dto = c.req.valid('json')
     const config = await updateConfig(user, id, dto)
     return c.json({ config })
   },
@@ -81,7 +75,7 @@ configsRoute.delete(
   '/:id',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
+  validator('param', idParam),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
@@ -94,7 +88,7 @@ configsRoute.post(
   '/:id/duplicate',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
+  validator('param', idParam),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
@@ -108,7 +102,7 @@ configsRoute.get(
   '/:id/revisions',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
+  validator('param', idParam),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
@@ -124,8 +118,7 @@ configsRoute.post(
   '/:id/share',
   requireUserSession,
   requireVerifiedEmail,
-  requireFullAccess,
-  zValidator('param', idParam),
+  validator('param', idParam),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
@@ -139,8 +132,7 @@ configsRoute.delete(
   '/:id/share',
   requireUserSession,
   requireVerifiedEmail,
-  requireFullAccess,
-  zValidator('param', idParam),
+  validator('param', idParam),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')

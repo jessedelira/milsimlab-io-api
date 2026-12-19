@@ -4,7 +4,6 @@ import type { Config, User } from '../../../generated/prisma/client.js'
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
-import { hasFullAccess } from '../../util/plan.js'
 import { diffConfigChanges } from './config-diff.js'
 import type { CreateConfigDto } from './dto/create-config.dto.js'
 import type { UpdateConfigDto } from './dto/update-config.dto.js'
@@ -80,42 +79,14 @@ async function assertCanWriteToCollection(
   user: User,
   collectionId: string,
 ): Promise<void> {
-  if (!hasFullAccess(user)) {
-    throw new AppError(
-      'Your access has ended. Get Pro to keep editing collection configs.',
-      HTTP_STATUS.PAYMENT_REQUIRED,
-    )
-  }
   if (!(await isCollectionAccessible(user.id, collectionId))) {
     throw new AppError('Collection not found.', HTTP_STATUS.NOT_FOUND)
   }
 }
 
 /* ===========================================================
- * Gating helpers
+ * Visibility helpers
  * =========================================================== */
-
-// Creating/duplicating a config requires full access (active trial or Pro
-// term). Read-only accounts keep their existing configs but can't add
-// more. There is no per-account config cap anymore — the trial removed it.
-function assertCanCreate(user: User): void {
-  if (!hasFullAccess(user)) {
-    throw new AppError(
-      'Your access has ended. Get Pro to create more configs.',
-      HTTP_STATUS.PAYMENT_REQUIRED,
-    )
-  }
-}
-
-function assertCampaignGuideAllowed(user: User, value: string): void {
-  if (value.trim() === '') return
-  if (!hasFullAccess(user)) {
-    throw new AppError(
-      'Your access has ended. Get Pro to edit the campaign guide.',
-      HTTP_STATUS.PAYMENT_REQUIRED,
-    )
-  }
-}
 
 /**
  * Visibility gate. Returns the config row if the user can view it; throws
@@ -387,8 +358,6 @@ async function loadKnownScenarios(
 export async function createConfig(user: User, dto: CreateConfigDto) {
   // POST /api/configs always creates a PERSONAL config. Use the
   // collection-scoped endpoints to put one in a collection.
-  assertCanCreate(user)
-  assertCampaignGuideAllowed(user, dto.campaignGuide)
 
   const derived = derive(dto.serverConfig)
   const created = await prisma.config.create({
@@ -418,7 +387,6 @@ export async function createConfigInCollection(
   dto: CreateConfigDto,
 ) {
   await assertCanWriteToCollection(user, collectionId)
-  assertCampaignGuideAllowed(user, dto.campaignGuide)
 
   const derived = derive(dto.serverConfig)
   const created = await prisma.config.create({
@@ -463,7 +431,7 @@ export async function importIntoCollection(
   // If the source has a campaign guide and we can't write one here, drop it
   // — but the full-access check already ran in assertCanWriteToCollection, so
   // this is belt-and-suspenders.
-  const guide = hasFullAccess(user) ? source.campaignGuide : ''
+  const guide = source.campaignGuide
 
   const created = await prisma.config.create({
     data: {
@@ -493,25 +461,13 @@ export async function updateConfig(
   dto: UpdateConfigDto,
 ) {
   // Visibility check first — don't leak existence. You can edit a config if
-  // you own it OR it lives in a collection you can write to (i.e. you're a
-  // Pro member of that collection).
+  // you own it OR it lives in a collection you can write to.
   const existing = await prisma.config.findUnique({ where: { id } })
   if (!existing) throw new AppError('Config not found.', HTTP_STATUS.NOT_FOUND)
 
-  // Read-only accounts (trial lapsed, no Pro) can view and export
-  // their configs but not edit them. (For collection configs this is also
-  // enforced via assertCanWriteToCollection below; checking here covers the
-  // personal-owner path.)
-  if (!hasFullAccess(user)) {
-    throw new AppError(
-      'Your access has ended. Get Pro to keep editing configs.',
-      HTTP_STATUS.PAYMENT_REQUIRED,
-    )
-  }
-
-  // For collection configs, any full-access member can edit. For personal,
-  // only the owner. The original userId is attribution only — non-owners
-  // can edit a collection config without it being "their" config.
+  // For collection configs, any member can edit. For personal, only the
+  // owner. The original userId is attribution only — non-owners can edit a
+  // collection config without it being "their" config.
   let canSeePasswords = true
   if (existing.userId !== user.id) {
     if (!existing.collectionId) {
@@ -525,8 +481,6 @@ export async function updateConfig(
     })
     canSeePasswords = collection?.ownerId === user.id
   }
-
-  assertCampaignGuideAllowed(user, dto.campaignGuide)
 
   // If the editor never saw the real passwords (they got "**********" from
   // getConfig), preserve the stored value instead of overwriting it with the
@@ -662,9 +616,8 @@ export async function duplicateConfig(user: User, id: string) {
 
   // Duplicates always land in the user's *personal* library — never auto-
   // copy into a collection (less surprising and avoids accidental sharing).
-  assertCanCreate(user)
 
-  const guide = hasFullAccess(user) ? source.campaignGuide : ''
+  const guide = source.campaignGuide
 
   // Security: a collection member who only saw "**********" via getConfig
   // must NOT walk away with a personal copy carrying the real plaintext

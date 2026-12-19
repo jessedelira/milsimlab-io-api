@@ -15,7 +15,7 @@ services:
   # is purely env vars (endpoint + creds + force-path-style toggle).
   minio:
     container_name: minio
-    image: minio/minio:latest
+    image: chainguard/minio@sha256:8f5871e8b468f4495c6c25abd7823e8b41dd8e74eb3c6befc0447a22bcb24ad5
     restart: always
     ports:
       - '9000:9000' # S3 API
@@ -29,15 +29,29 @@ services:
 
   # One-shot helper that creates the bucket on first run, then exits.
   minio-bootstrap:
-    image: minio/mc:latest
+    image: amazon/aws-cli:2.27.49
     depends_on:
       - minio
-    entrypoint: >-
-      sh -c "
-      until mc alias set local http://minio:9000 minioadmin minioadmin > /dev/null 2>&1; do sleep 1; done;
-      mc mb --ignore-existing local/milsimlab-assets;
-      echo 'bucket ready';
-      "
+    environment:
+      AWS_ENDPOINT_URL: http://minio:9000
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_MAX_ATTEMPTS: '1'
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        for attempt in $$(seq 1 30); do
+          if aws s3api list-buckets >/dev/null; then
+            aws s3api head-bucket --bucket milsimlab-assets 2>/dev/null ||
+              aws s3api create-bucket --bucket milsimlab-assets
+            echo 'bucket ready'
+            exit 0
+          fi
+          sleep 1
+        done
+        echo 'MinIO did not become ready' >&2
+        exit 1
 
 volumes:
   minio_data:

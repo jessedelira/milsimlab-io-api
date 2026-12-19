@@ -5,7 +5,9 @@ let cached: Stripe | null = null
 // Pin the API version so an SDK upgrade can't silently change payload shapes
 // our webhook handlers depend on. Bump intentionally; verify the
 // `Subscription`, `Invoice`, and `Checkout.Session` shapes after a bump.
-const STRIPE_API_VERSION = '2026-04-22.dahlia'
+// stripe-node only types its own release's API version, so this must match the
+// installed SDK (stripe 23.x -> 2026-12-16.endive).
+const STRIPE_API_VERSION = '2026-12-16.endive'
 
 /**
  * Lazy-initialized Stripe client. Throws if STRIPE_SECRET_KEY is missing.

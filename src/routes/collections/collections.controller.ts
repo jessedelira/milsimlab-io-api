@@ -1,18 +1,16 @@
-import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
 
 import { requireUserSession } from '../../middleware/require-user-session.middleware.js'
 import { requireVerifiedEmail } from '../../middleware/require-verified-email.middleware.js'
+import type { AppEnv } from '../../types/app-env.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
+import { validator } from '../../util/validator.js'
 import {
   createConfigInCollection,
   importIntoCollection,
 } from '../configs/configs.service.js'
-import {
-  CreateConfigSchema,
-  type CreateConfigDto,
-} from '../configs/dto/create-config.dto.js'
+import { CreateConfigSchema } from '../configs/dto/create-config.dto.js'
 import {
   acceptInvitation,
   createCollection,
@@ -29,19 +27,16 @@ import {
   CreateCollectionSchema,
   InviteMemberSchema,
   UpdateCollectionSchema,
-  type CreateCollectionDto,
-  type InviteMemberDto,
-  type UpdateCollectionDto,
 } from './dto/create-collection.dto.js'
+import { ImportConfigSchema } from './dto/import-config.dto.js'
 
 const idParam = z.object({ id: z.string().min(1) })
 const memberParam = z.object({
   id: z.string().min(1),
   userId: z.string().min(1),
 })
-const ImportConfigSchema = z.object({ sourceConfigId: z.string().min(1) })
 
-export const collectionsRoute = new Hono().basePath('collections')
+export const collectionsRoute = new Hono<AppEnv>().basePath('collections')
 
 collectionsRoute.get(
   '/',
@@ -74,7 +69,7 @@ collectionsRoute.post(
   '/:id/accept',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
+  validator('param', idParam),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
@@ -87,7 +82,7 @@ collectionsRoute.post(
   '/:id/decline',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
+  validator('param', idParam),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
@@ -100,7 +95,7 @@ collectionsRoute.get(
   '/:id',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
+  validator('param', idParam),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
@@ -113,10 +108,10 @@ collectionsRoute.post(
   '/',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('json', CreateCollectionSchema),
+  validator('json', CreateCollectionSchema),
   async (c) => {
     const user = c.get('user')
-    const dto: CreateCollectionDto = c.req.valid('json')
+    const dto = c.req.valid('json')
     const collection = await createCollection(user, dto)
     return c.json({ collection }, HTTP_STATUS.CREATED)
   },
@@ -126,12 +121,12 @@ collectionsRoute.put(
   '/:id',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
-  zValidator('json', UpdateCollectionSchema),
+  validator('param', idParam),
+  validator('json', UpdateCollectionSchema),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
-    const dto: UpdateCollectionDto = c.req.valid('json')
+    const dto = c.req.valid('json')
     const collection = await updateCollection(user, id, dto)
     return c.json({ collection })
   },
@@ -141,7 +136,7 @@ collectionsRoute.delete(
   '/:id',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
+  validator('param', idParam),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
@@ -158,12 +153,12 @@ collectionsRoute.post(
   '/:id/configs',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
-  zValidator('json', CreateConfigSchema),
+  validator('param', idParam),
+  validator('json', CreateConfigSchema),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
-    const dto: CreateConfigDto = c.req.valid('json')
+    const dto = c.req.valid('json')
     const config = await createConfigInCollection(user, id, dto)
     return c.json({ config }, HTTP_STATUS.CREATED)
   },
@@ -178,8 +173,8 @@ collectionsRoute.post(
   '/:id/configs/import',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
-  zValidator('json', ImportConfigSchema),
+  validator('param', idParam),
+  validator('json', ImportConfigSchema),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
@@ -193,12 +188,12 @@ collectionsRoute.post(
   '/:id/members',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', idParam),
-  zValidator('json', InviteMemberSchema),
+  validator('param', idParam),
+  validator('json', InviteMemberSchema),
   async (c) => {
     const user = c.get('user')
     const { id } = c.req.valid('param')
-    const dto: InviteMemberDto = c.req.valid('json')
+    const dto = c.req.valid('json')
     const member = await inviteMember(user, id, dto)
     return c.json({ member }, HTTP_STATUS.CREATED)
   },
@@ -208,7 +203,7 @@ collectionsRoute.delete(
   '/:id/members/:userId',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', memberParam),
+  validator('param', memberParam),
   async (c) => {
     const user = c.get('user')
     const { id, userId } = c.req.valid('param')
