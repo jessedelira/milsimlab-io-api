@@ -5,5 +5,4 @@
 export type DeleteAccountResponseDto = {
   deletedSessionsCount: number
   deletedUser: { id: string; username: string; email: string }
-  stripeSubscriptionCanceled: boolean
 }

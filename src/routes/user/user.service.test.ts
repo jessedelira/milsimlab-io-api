@@ -250,10 +250,8 @@ function makeUser(
     emailVerifiedAt: new Date(),
     password: 'hash',
     stripeCustomerId: null,
+    supporterUntil: null,
     stripeSubscriptionId: null,
-    subscriptionTier: 'free',
-    subscriptionStatus: null,
-    subscriptionPeriodEnd: null,
     ...overrides,
   } as Parameters<typeof requestEmailChange>[0]
 }

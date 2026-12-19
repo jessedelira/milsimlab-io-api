@@ -41,11 +41,15 @@ vi.stubGlobal('fetch', fetchMock)
 // entirely so those tests can ignore quota mocks. Tests that DO care about
 // quota build their own free/pro user inline.
 function makeUser(overrides: Partial<User> = {}): User {
-  return { id: 'u_test', subscriptionTier: 'pro', ...overrides } as User
+  return {
+    id: 'u_test',
+    supporterUntil: new Date(Date.now() + 86_400_000),
+    ...overrides,
+  } as User
 }
 // lookupMod no longer enforces any per-user quota — access is gated at the
 // route (requireFullAccess). These tests just exercise validation/caching.
-const proUser = makeUser({ subscriptionTier: 'pro' })
+const proUser = makeUser()
 
 beforeEach(() => {
   vi.clearAllMocks()

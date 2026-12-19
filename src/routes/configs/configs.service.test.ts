@@ -43,27 +43,14 @@ beforeEach(() => {
 })
 
 /* ===========================================================
- * Access gating — trial / subscription / read-only
+ * Free access — no plan gates config creation
  * =========================================================== */
 
-describe('createConfig — access gating', () => {
-  it('rejects create for a read-only user (trial ended, no sub) with 402', async () => {
-    await expect(
-      createConfig(readOnlyUser(), {
-        name: 'New',
-        description: '',
-        status: 'draft',
-        serverConfig: { game: { name: 'X', mods: [] } },
-        campaignGuide: '',
-      }),
-    ).rejects.toMatchObject({ statusCode: 402 })
-    expect(prisma.config.create).not.toHaveBeenCalled()
-  })
-
-  it('lets a user in their trial create a config', async () => {
+describe('createConfig — free access', () => {
+  it('lets any normal user create a config', async () => {
     prisma.config.create.mockResolvedValueOnce(makeConfigRow())
-    const result = await createConfig(trialUser(), {
-      name: 'Trial',
+    const result = await createConfig(makeUser(), {
+      name: 'Free',
       description: '',
       status: 'draft',
       serverConfig: { game: { name: 'X', mods: [] } },
@@ -71,65 +58,39 @@ describe('createConfig — access gating', () => {
     })
     expect(result.id).toBeDefined()
   })
-
-  it('lets a subscribed user create a config', async () => {
-    prisma.config.create.mockResolvedValueOnce(makeConfigRow())
-    await expect(
-      createConfig(subscribedUser(), {
-        name: 'Paid',
-        description: '',
-        status: 'draft',
-        serverConfig: { game: { name: 'X', mods: [] } },
-        campaignGuide: '',
-      }),
-    ).resolves.toBeDefined()
-  })
 })
 
-describe('duplicateConfig — access gating', () => {
-  it('rejects duplication for a read-only user with 402', async () => {
+describe('duplicateConfig — free access', () => {
+  it('lets a normal user duplicate their own config', async () => {
     prisma.config.findUnique.mockResolvedValueOnce(makeConfigRow())
-    await expect(duplicateConfig(readOnlyUser(), 'c_1')).rejects.toMatchObject({
-      statusCode: 402,
-    })
+    prisma.config.create.mockResolvedValueOnce(makeConfigRow())
+    await expect(duplicateConfig(makeUser(), 'c_1')).resolves.toBeDefined()
   })
 })
 
 /* ===========================================================
- * Campaign guide (full-access feature)
+ * Campaign guide (free feature)
  * =========================================================== */
 
-describe('campaign guide gating', () => {
-  it('rejects a non-empty campaign guide from a read-only user on create', async () => {
+describe('campaign guide', () => {
+  it('accepts a campaign guide from a normal user on create', async () => {
+    prisma.config.create.mockResolvedValueOnce(makeConfigRow())
     await expect(
-      createConfig(readOnlyUser(), {
+      createConfig(makeUser(), {
         name: 'X',
         description: '',
         status: 'draft',
         serverConfig: { game: {} },
         campaignGuide: 'briefing notes',
       }),
-    ).rejects.toMatchObject({ statusCode: 402 })
+    ).resolves.toBeDefined()
   })
 
-  it('blocks a read-only user from updating a config at all', async () => {
-    prisma.config.findUnique.mockResolvedValueOnce(makeConfigRow())
-    await expect(
-      updateConfig(readOnlyUser(), 'c_1', {
-        name: 'X',
-        description: '',
-        status: 'draft',
-        serverConfig: { game: {} },
-        campaignGuide: '',
-      }),
-    ).rejects.toMatchObject({ statusCode: 402 })
-  })
-
-  it('lets a full-access user write a campaign guide on update', async () => {
+  it('lets a normal user update a config', async () => {
     prisma.config.findUnique.mockResolvedValueOnce(makeConfigRow())
     prisma.config.update.mockResolvedValueOnce(makeConfigRow())
     await expect(
-      updateConfig(subscribedUser(), 'c_1', {
+      updateConfig(makeUser(), 'c_1', {
         name: 'X',
         description: '',
         status: 'draft',
@@ -282,7 +243,7 @@ describe('duplicateConfig — password leak protection', () => {
       return { ...makeConfigRow(), serverConfig: data.serverConfig } as never
     })
 
-    await duplicateConfig(subscribedUser('u_member'), 'c_1')
+    await duplicateConfig(makeUser({ id: 'u_member' }), 'c_1')
 
     const sc = captured?.serverConfig as {
       game: { password: string; passwordAdmin: string }
@@ -329,14 +290,7 @@ describe('deleteConfig — collection owner override', () => {
  * Helpers
  * =========================================================== */
 
-function makeUser(
-  overrides: Partial<{
-    id: string
-    subscriptionTier: string
-    subscriptionStatus: string | null
-    trialEndsAt: Date | null
-  }>,
-) {
+function makeUser(overrides: Partial<{ id: string }> = {}) {
   return {
     id: 'u_test',
     dateCreated: new Date(),
@@ -345,29 +299,10 @@ function makeUser(
     emailVerifiedAt: new Date(),
     password: 'hash',
     stripeCustomerId: null,
+    supporterUntil: null,
     stripeSubscriptionId: null,
-    // Defaults to a read-only account: no live subscription, no open trial.
-    subscriptionTier: 'free',
-    subscriptionStatus: null,
-    subscriptionPeriodEnd: null,
-    trialEndsAt: null,
     ...overrides,
   } as unknown as Parameters<typeof createConfig>[0]
-}
-
-// A user with full access via an active paid subscription.
-function subscribedUser(id = 'u_test') {
-  return makeUser({ id, subscriptionTier: 'pro', subscriptionStatus: 'active' })
-}
-
-// A user with full access via an open trial window.
-function trialUser(id = 'u_test') {
-  return makeUser({ id, trialEndsAt: new Date(Date.now() + 86_400_000) })
-}
-
-// A read-only user: trial lapsed and no subscription.
-function readOnlyUser(id = 'u_test') {
-  return makeUser({ id, trialEndsAt: new Date(Date.now() - 86_400_000) })
 }
 
 function makeConfigRow() {

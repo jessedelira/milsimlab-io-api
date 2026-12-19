@@ -67,9 +67,7 @@ userRoute.post(
         email: updated.email,
         emailVerifiedAt: updated.emailVerifiedAt,
         dateCreated: updated.dateCreated,
-        subscriptionTier: updated.subscriptionTier,
-        subscriptionStatus: updated.subscriptionStatus,
-        subscriptionPeriodEnd: updated.subscriptionPeriodEnd,
+        supporterUntil: updated.supporterUntil,
       },
     })
   },

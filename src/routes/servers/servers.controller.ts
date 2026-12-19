@@ -1,6 +1,5 @@
 import { Hono } from 'hono'
 
-import { requireFullAccess } from '../../middleware/require-full-access.middleware.js'
 import { requireUserSession } from '../../middleware/require-user-session.middleware.js'
 import { requireVerifiedEmail } from '../../middleware/require-verified-email.middleware.js'
 import type { AppEnv } from '../../types/app-env.js'
@@ -17,7 +16,6 @@ serversRoute.post(
   requireVerifiedEmail,
   // Feeds "Copy from existing server" — the result is only useful for
   // creating a config, so gate it like config creation.
-  requireFullAccess,
   validator('json', LookupServerSchema),
   async (c) => {
     const { ip, port } = c.req.valid('json')
@@ -30,7 +28,6 @@ serversRoute.get(
   '/search',
   requireUserSession,
   requireVerifiedEmail,
-  requireFullAccess,
   validator('query', SearchServersSchema),
   async (c) => {
     const { q } = c.req.valid('query')

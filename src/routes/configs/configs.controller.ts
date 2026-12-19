@@ -1,7 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 
-import { requireFullAccess } from '../../middleware/require-full-access.middleware.js'
 import { requireUserSession } from '../../middleware/require-user-session.middleware.js'
 import { requireVerifiedEmail } from '../../middleware/require-verified-email.middleware.js'
 import type { AppEnv } from '../../types/app-env.js'
@@ -119,7 +118,6 @@ configsRoute.post(
   '/:id/share',
   requireUserSession,
   requireVerifiedEmail,
-  requireFullAccess,
   validator('param', idParam),
   async (c) => {
     const user = c.get('user')
@@ -134,7 +132,6 @@ configsRoute.delete(
   '/:id/share',
   requireUserSession,
   requireVerifiedEmail,
-  requireFullAccess,
   validator('param', idParam),
   async (c) => {
     const user = c.get('user')

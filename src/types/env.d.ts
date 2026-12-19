@@ -29,7 +29,7 @@ declare global {
       // Stripe
       STRIPE_SECRET_KEY: string
       STRIPE_WEBHOOK_SECRET: string
-      STRIPE_PRO_PRICE_ID: string
+      STRIPE_SUPPORTER_PRICE_ID: string
 
       // Object storage (S3-compatible: MinIO locally, Railway in prod)
       OBJECT_STORAGE_ENDPOINT: string

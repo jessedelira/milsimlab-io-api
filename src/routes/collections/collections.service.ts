@@ -2,7 +2,6 @@ import type { Collection, User } from '../../../generated/prisma/client.js'
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
-import { hasFullAccess } from '../../util/plan.js'
 import type {
   CreateCollectionDto,
   InviteMemberDto,
@@ -48,19 +47,6 @@ function toSummary(c: Collection) {
   }
 }
 
-/* ===========================================================
- * Gating helpers
- * =========================================================== */
-
-function assertCanUseCollections(user: User): void {
-  if (!hasFullAccess(user)) {
-    throw new AppError(
-      'Your trial has ended. Subscribe to keep using collections.',
-      HTTP_STATUS.PAYMENT_REQUIRED,
-    )
-  }
-}
-
 /**
  * Returns true if the user can view this collection (owner or *accepted*
  * member). Throws 404 (not 403) if not — don't leak existence. Pending
@@ -92,7 +78,6 @@ export async function assertCanEditCollection(
   user: User,
   collectionId: string,
 ): Promise<void> {
-  assertCanUseCollections(user)
   await loadCollectionForViewer(user, collectionId) // throws 404 if not member
 }
 
@@ -178,7 +163,7 @@ export async function getCollection(user: User, id: string) {
       username: owner.username,
       email: owner.email,
       addedAt: collection.createdAt,
-      canEdit: hasFullAccess(owner),
+      canEdit: true,
     })
   }
   for (const m of acceptedRows) {
@@ -187,7 +172,7 @@ export async function getCollection(user: User, id: string) {
       username: m.user.username,
       email: m.user.email,
       addedAt: m.acceptedAt ?? m.invitedAt,
-      canEdit: hasFullAccess(m.user),
+      canEdit: true,
     })
   }
 
@@ -227,7 +212,6 @@ export async function getCollection(user: User, id: string) {
 }
 
 export async function createCollection(user: User, dto: CreateCollectionDto) {
-  assertCanUseCollections(user)
   const created = await prisma.collection.create({
     data: { ownerId: user.id, name: dto.name, description: dto.description },
   })

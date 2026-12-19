@@ -28,34 +28,29 @@ export async function deleteAllUserAccountInformation(
     throw new AppError('Password incorrect', HTTP_STATUS.UNAUTHORIZED)
   }
 
-  // Cancel the Stripe subscription BEFORE deleting the user row. If we
-  // delete first and the Stripe cancel fails, we've orphaned a paid sub
-  // with no way to find it (the user row that held the stripeSubscriptionId
-  // is gone). Order matters here.
-  let stripeSubscriptionCanceled = false
-  if (currentUser.stripeSubscriptionId) {
+  // Pro is a one-time purchase — there is no subscription to cancel. Delete
+  // the Stripe Customer BEFORE the user row so we don't strand their PII in
+  // Stripe with no way to find it (the row holding stripeCustomerId is
+  // gone). A missing/already-deleted customer is fine; anything else
+  // (network, 5xx) fails loudly so we don't silently leave data behind.
+  if (currentUser.stripeCustomerId) {
     try {
-      await stripe().subscriptions.cancel(currentUser.stripeSubscriptionId)
-      stripeSubscriptionCanceled = true
+      await stripe().customers.del(currentUser.stripeCustomerId)
     } catch (err) {
-      // If Stripe says the subscription is already canceled or doesn't
-      // exist, that's fine — proceed with the deletion. Anything else
-      // (network, 5xx) we want to fail loudly so the user sees the error
-      // and we don't silently leave a billing zombie.
       const message = err instanceof Error ? err.message : String(err)
-      const benign = /resource_missing|No such subscription|already canceled/i
+      const benign = /resource_missing|No such customer/i
       if (!benign.test(message)) {
         console.error(
           JSON.stringify({
             scope: 'account-deletion',
-            event: 'stripe.cancel.failed',
+            event: 'stripe.customer.delete.failed',
             userId: currentUser.id,
-            subscriptionId: currentUser.stripeSubscriptionId,
+            customerId: currentUser.stripeCustomerId,
             error: message,
           }),
         )
         throw new AppError(
-          'Could not cancel your subscription. Try again, or use Manage subscription to cancel first.',
+          'Could not remove your billing record. Please try again.',
           HTTP_STATUS.BAD_GATEWAY,
         )
       }
@@ -77,7 +72,6 @@ export async function deleteAllUserAccountInformation(
   const allDeletedData: DeleteAccountResponseDto = {
     deletedSessionsCount: deletedSessions.count,
     deletedUser,
-    stripeSubscriptionCanceled,
   }
 
   return allDeletedData
