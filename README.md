@@ -11,6 +11,11 @@
 
 # Getting Started
 
+## Requirements
+
+Node.js **22.12 or newer** (Hono 5 is ESM-only). The Docker image and CI both
+use Node 24.
+
 ## Developer Setup
 
 1. Clone the repo
