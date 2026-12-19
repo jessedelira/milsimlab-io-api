@@ -1,0 +1,47 @@
+# Run checks on PRs to 'main' and 'aikido-demo' branches
+
+name: Lint
+
+on:
+  pull_request:
+    branches: [main, aikido-demo]
+  push:
+    branches: [main, aikido-demo]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  # Dummy value so the postinstall 'prisma generate' can resolve its datasource
+  # config. No database connection is made during lint or format checks.
+  DATABASE_URL: postgresql://user:password@localhost:5432/milsimlab
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install dependencies
+        run: npm ci
+      - name: Run ESLint checks
+        run: npm run lint:check
+
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install dependencies
+        run: npm ci
+      - name: Run formatting checks
+        run: npm run format:check
