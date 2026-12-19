@@ -18,7 +18,7 @@ export const InviteMemberSchema = z.object({
   // Invitee is looked up by exact username — easier than requiring user IDs
   // the inviter probably doesn't know. Email lookup was removed to avoid
   // exposing a probing surface for who's signed up.
-  username: z.string().min(1).max(64),
+  username: z.string().trim().min(1).max(64),
 })
 
 export type InviteMemberDto = z.infer<typeof InviteMemberSchema>

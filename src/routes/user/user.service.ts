@@ -2,6 +2,7 @@ import { Prisma } from '../../../generated/prisma/client.js'
 import { type User } from '../../../generated/prisma/client.js'
 import { CODE_EXPIRY_MINUTES } from '../../config/email.config.js'
 import { prisma } from '../../db/prisma.js'
+import { generateNumericCode } from '../../util/code.js'
 import { sendVerificationCode } from '../../util/email.js'
 import { AppError } from '../../util/error-handler.js'
 import { hashPassword, verifyPassword } from '../../util/hashing.js'
@@ -191,12 +192,4 @@ export async function changeUsername(
     }
     throw err
   }
-}
-
-function generateNumericCode(length: number): string {
-  let s = ''
-  for (let i = 0; i < length; i++) {
-    s += Math.floor(Math.random() * 10).toString()
-  }
-  return s
 }

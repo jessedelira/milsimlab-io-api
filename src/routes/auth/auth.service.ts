@@ -5,6 +5,7 @@ import {
   RESEND_COOLDOWN_SECONDS,
 } from '../../config/email.config.js'
 import { prisma } from '../../db/prisma.js'
+import { generateNumericCode } from '../../util/code.js'
 import { sendVerificationCode } from '../../util/email.js'
 import { AppError } from '../../util/error-handler.js'
 import { hashPassword, verifyPassword } from '../../util/hashing.js'
@@ -14,18 +15,18 @@ import type { LoginUserDto } from './dto/login-user.dto.js'
 import type { RegisterUserDto } from './dto/register-user.dto.js'
 
 export async function registerUser(registerUserDto: RegisterUserDto) {
+  // Store a canonical username/email so "Bob " and "bob@x.com" vs
+  // "Bob@X.com" can't create effectively duplicate accounts.
+  const username = registerUserDto.username.trim()
+  const email = registerUserDto.email.trim().toLowerCase()
+
   const existingUser = await prisma.user.findFirst({
-    where: {
-      OR: [
-        { username: registerUserDto.username },
-        { email: registerUserDto.email },
-      ],
-    },
+    where: { OR: [{ username }, { email }] },
   })
 
   if (existingUser) {
     const message =
-      existingUser.username === registerUserDto.username
+      existingUser.username === username
         ? 'Username already taken'
         : 'Email already registered'
     throw new AppError(message, HTTP_STATUS.CONFLICT)
@@ -36,12 +37,7 @@ export async function registerUser(registerUserDto: RegisterUserDto) {
   // lapses (and they haven't subscribed) the account drops to read-only.
   const trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000)
   const createdUser = await prisma.user.create({
-    data: {
-      username: registerUserDto.username,
-      email: registerUserDto.email,
-      password: hashed,
-      trialEndsAt,
-    },
+    data: { username, email, password: hashed, trialEndsAt },
   })
 
   // Generate + send first verification code. If sending fails, log but don't
@@ -121,14 +117,6 @@ export async function verifyEmailCode(
   return updated
 }
 
-function generateNumericCode(length: number): string {
-  let s = ''
-  for (let i = 0; i < length; i++) {
-    s += Math.floor(Math.random() * 10).toString()
-  }
-  return s
-}
-
 export async function login(
   loginUserDto: LoginUserDto,
   userAgent: string = '',
@@ -139,7 +127,7 @@ export async function login(
     '$argon2id$v=19$m=65536,t=3,p=4$9TP5Plt1rBpLiAJtG39Peg$9VARloNyLojIqdW5R/htEYpySVuvgBJ5+srYLV0Ys7U'
 
   const user = await prisma.user.findUnique({
-    where: { username: loginUserDto.username },
+    where: { username: loginUserDto.username.trim() },
   })
 
   // Always run a verification (against the dummy hash when the user is

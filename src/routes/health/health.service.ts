@@ -1,5 +1,6 @@
-import { env } from 'process'
+import { env } from 'node:process'
 
+import { APP_VERSION } from '../../config/version.config.js'
 import { prisma } from '../../db/prisma.js'
 
 interface HealthCheck {
@@ -17,11 +18,21 @@ export async function getDetailedHealthReport() {
 
   const checks: Record<string, HealthCheck> = {}
 
-  // Database connectivity check
-  await prisma.$queryRaw`SELECT 1`
-  checks['database'] = {
-    status: 'healthy',
-    responseTime: Date.now() - startTime,
+  // Database connectivity check. A dead database should produce a structured
+  // 503 report, not an unhandled 500 from the global error handler.
+  const dbStart = Date.now()
+  try {
+    await prisma.$queryRaw`SELECT 1`
+    checks['database'] = {
+      status: 'healthy',
+      responseTime: Date.now() - dbStart,
+    }
+  } catch {
+    checks['database'] = {
+      status: 'unhealthy',
+      responseTime: Date.now() - dbStart,
+      error: 'Database unreachable',
+    }
   }
 
   // Memory usage check
@@ -54,7 +65,7 @@ export async function getDetailedHealthReport() {
   const health = {
     status: overallStatus,
     timestamp: new Date().toISOString(),
-    version: '1.0.0',
+    version: APP_VERSION,
     environment: env.NODE_ENV || 'development',
     uptime: process.uptime(),
     checks,

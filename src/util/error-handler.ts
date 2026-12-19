@@ -1,6 +1,6 @@
-import { type Context } from 'hono'
+import type { Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
-import { ZodError } from 'zod'
+import { z, ZodError } from 'zod'
 
 import { HTTP_STATUS } from './http-status.enum.js'
 
@@ -34,7 +34,7 @@ function mapHTTPExceptionStatus(status: number): HTTP_STATUS {
 // Error handlers - separated by type
 function handleZodError(error: ZodError, c: Context) {
   return c.json<ErrorResponse>(
-    { error: 'Validation failed', details: error.message },
+    { error: 'Validation failed', details: z.flattenError(error) },
     HTTP_STATUS.BAD_REQUEST,
   )
 }

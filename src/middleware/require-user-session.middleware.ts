@@ -1,14 +1,14 @@
-import { createMiddleware } from 'hono/factory'
+import { getCookie } from 'hono/cookie'
+import { defineMiddleware } from 'hono/handler'
 
-import type { User } from '../../generated/prisma/client.js'
+import { SESSION_COOKIE_NAME } from '../config/auth.config.js'
 import { prisma } from '../db/prisma.js'
+import type { AppEnv } from '../types/app-env.js'
 import { AppError } from '../util/error-handler.js'
 import { HTTP_STATUS } from '../util/http-status.enum.js'
 
-export const requireUserSession = createMiddleware<{
-  Variables: { user: User; userSessionId: string }
-}>(async (c, next) => {
-  const sessionId = c.req.header('cookie')?.match(/session_id=([^;]+)/)?.[1]
+export const requireUserSession = defineMiddleware<AppEnv>(async (c, next) => {
+  const sessionId = getCookie(c, SESSION_COOKIE_NAME)
 
   if (!sessionId) {
     throw new AppError('Unauthorized', HTTP_STATUS.UNAUTHORIZED)

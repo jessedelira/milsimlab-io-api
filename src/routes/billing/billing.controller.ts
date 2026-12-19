@@ -1,30 +1,28 @@
-import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import type Stripe from 'stripe'
 
 import { requireUserSession } from '../../middleware/require-user-session.middleware.js'
+import type { AppEnv } from '../../types/app-env.js'
 import { AppError } from '../../util/error-handler.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
 import { stripe } from '../../util/stripe.js'
+import { validator } from '../../util/validator.js'
 import {
   createCheckoutSession,
   createPortalSession,
   handleWebhookEvent,
 } from './billing.service.js'
-import {
-  type CreateCheckoutSessionDto,
-  CreateCheckoutSessionSchema,
-} from './dto/create-checkout-session.dto.js'
+import { CreateCheckoutSessionSchema } from './dto/create-checkout-session.dto.js'
 
-export const billingRoute = new Hono().basePath('billing')
+export const billingRoute = new Hono<AppEnv>().basePath('billing')
 
 billingRoute.post(
   '/create-checkout-session',
   requireUserSession,
-  zValidator('json', CreateCheckoutSessionSchema),
+  validator('json', CreateCheckoutSessionSchema),
   async (c) => {
     const user = c.get('user')
-    const { tier }: CreateCheckoutSessionDto = c.req.valid('json')
+    const { tier } = c.req.valid('json')
     const url = await createCheckoutSession(user, tier)
     return c.json({ url })
   },

@@ -1,26 +1,24 @@
-import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
 
 import { requireUserSession } from '../../middleware/require-user-session.middleware.js'
 import { requireVerifiedEmail } from '../../middleware/require-verified-email.middleware.js'
+import type { AppEnv } from '../../types/app-env.js'
 import { HTTP_STATUS } from '../../util/http-status.enum.js'
+import { validator } from '../../util/validator.js'
 import {
   confirmAsset,
   deleteAsset,
   listAssets,
   requestUploadUrl,
 } from './assets.service.js'
-import {
-  ConfirmAssetSchema,
-  UploadUrlSchema,
-  type ConfirmAssetDto,
-  type UploadUrlDto,
-} from './dto/upload-url.dto.js'
+import { ConfirmAssetSchema, UploadUrlSchema } from './dto/upload-url.dto.js'
 
 // Mounted under /configs/:configId/assets so the asset routes live next to
 // their parent config — but kept in their own module file for clarity.
-export const assetsRoute = new Hono().basePath('configs/:configId/assets')
+export const assetsRoute = new Hono<AppEnv>().basePath(
+  'configs/:configId/assets',
+)
 
 const configParam = z.object({ configId: z.string().min(1) })
 const assetParam = z.object({
@@ -32,7 +30,7 @@ assetsRoute.get(
   '/',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', configParam),
+  validator('param', configParam),
   async (c) => {
     const user = c.get('user')
     const { configId } = c.req.valid('param')
@@ -45,12 +43,12 @@ assetsRoute.post(
   '/upload-url',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', configParam),
-  zValidator('json', UploadUrlSchema),
+  validator('param', configParam),
+  validator('json', UploadUrlSchema),
   async (c) => {
     const user = c.get('user')
     const { configId } = c.req.valid('param')
-    const dto: UploadUrlDto = c.req.valid('json')
+    const dto = c.req.valid('json')
     const result = await requestUploadUrl(user, configId, dto)
     return c.json(result)
   },
@@ -60,12 +58,12 @@ assetsRoute.post(
   '/',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', configParam),
-  zValidator('json', ConfirmAssetSchema),
+  validator('param', configParam),
+  validator('json', ConfirmAssetSchema),
   async (c) => {
     const user = c.get('user')
     const { configId } = c.req.valid('param')
-    const dto: ConfirmAssetDto = c.req.valid('json')
+    const dto = c.req.valid('json')
     const asset = await confirmAsset(user, configId, dto)
     return c.json({ asset }, HTTP_STATUS.CREATED)
   },
@@ -75,7 +73,7 @@ assetsRoute.delete(
   '/:assetId',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('param', assetParam),
+  validator('param', assetParam),
   async (c) => {
     const user = c.get('user')
     const { configId, assetId } = c.req.valid('param')

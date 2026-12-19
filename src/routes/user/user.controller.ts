@@ -1,9 +1,10 @@
-import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
 
 import { requireUserSession } from '../../middleware/require-user-session.middleware.js'
 import { requireVerifiedEmail } from '../../middleware/require-verified-email.middleware.js'
+import type { AppEnv } from '../../types/app-env.js'
+import { validator } from '../../util/validator.js'
 import { ChangePasswordSchema } from './dto/change-password.dto.js'
 import { ChangeUsernameSchema } from './dto/change-username.dto.js'
 import { ConfirmEmailChangeSchema } from './dto/confirm-email-change.dto.js'
@@ -16,16 +17,17 @@ import {
   requestEmailChange,
 } from './user.service.js'
 
-export const userRoute = new Hono().basePath('user')
+export const userRoute = new Hono<AppEnv>().basePath('user')
 
 userRoute.get(
   '/:userId',
   requireUserSession,
-  zValidator('param', z.object({ userId: z.string() })),
+  validator('param', z.object({ userId: z.string().min(1) })),
   async (c) => {
     const currentUser = c.get('user')
     const { userId } = c.req.valid('param')
 
+    // Service enforces userId === current user, so this always returns self.
     const user = await getUserById(currentUser, userId)
 
     return c.json({ id: user.id, username: user.username, email: user.email })
@@ -40,7 +42,7 @@ userRoute.post(
   '/email/request-change',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('json', RequestEmailChangeSchema),
+  validator('json', RequestEmailChangeSchema),
   async (c) => {
     const currentUser = c.get('user')
     const dto = c.req.valid('json')
@@ -53,7 +55,7 @@ userRoute.post(
   '/email/confirm-change',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('json', ConfirmEmailChangeSchema),
+  validator('json', ConfirmEmailChangeSchema),
   async (c) => {
     const currentUser = c.get('user')
     const dto = c.req.valid('json')
@@ -81,7 +83,7 @@ userRoute.post(
   '/password',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('json', ChangePasswordSchema),
+  validator('json', ChangePasswordSchema),
   async (c) => {
     const currentUser = c.get('user')
     const sessionId = c.get('userSessionId')
@@ -99,7 +101,7 @@ userRoute.put(
   '/username',
   requireUserSession,
   requireVerifiedEmail,
-  zValidator('json', ChangeUsernameSchema),
+  validator('json', ChangeUsernameSchema),
   async (c) => {
     const currentUser = c.get('user')
     const dto = c.req.valid('json')
