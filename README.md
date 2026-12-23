@@ -80,6 +80,41 @@ This runs `prisma migrate dev`, which diffs `schema.prisma` against your local D
 
 Never edit a migration that has already been applied to prod — write a new one instead.
 
+## Aikido Zen (in-app firewall + API discovery)
+
+[Aikido Zen](https://help.aikido.dev/zen-firewall/zen-installation-instructions/zen-firewall-for-nodejs-javascript-and-typescript/hono)
+protects the API at runtime and automatically discovers its endpoints. As
+traffic comes in, Zen learns each route (method + path, e.g.
+`GET /api/configs/:number`) along with its query parameters and auth
+type, and reports them to the **Routes** tab of the Aikido dashboard about
+every 10 minutes.
+
+Because the app is native ESM, Zen has to be preloaded with
+`-r @aikidosec/firewall/instrument`. `npm start` and the Docker image already
+do this. Zen does **not** work under `tsx`, so `npm run dev` runs without it.
+
+To try endpoint discovery locally:
+
+1. Set `AIKIDO_TOKEN` in `.env` to a Zen token for this app (Aikido dashboard
+   → Zen → your app → token). Keep `AIKIDO_BLOCK=false` for detection-only mode.
+2. Build and start the server with Zen loaded:
+
+   ```sh
+   $ npm run dev:zen
+   ```
+
+3. Send some requests to the API. Only routes that return a 2xx/3xx response
+   are learned, so call real endpoints, not ones that return 404s or errors.
+4. After about 10 minutes the routes show up under **Routes** in the dashboard.
+
+Add `AIKIDO_DEBUG=true` to see Zen's startup output in the console.
+
+> **Known limitation:** Zen 1.9.3 only hooks `hono@^4`, and this API runs on
+> Hono 5 (startup logs `hono@5.x is not supported!`). Route, query and auth
+> discovery still work through Zen's `node:http` hook, but request **body**
+> schemas are not captured, and body parameters are not inspected for
+> attacks, until Zen adds Hono 5 support.
+
 ## Deployment
 
 The api is deployed via docker container (see `Dockerfile`), the Postgres instance is deployed separately. The docker-compose file will only be used for local development

@@ -5,6 +5,7 @@
     "dev": "tsx watch --env-file=.env src/main.ts",
     "build": "tsc",
     "start": "node -r @aikidosec/firewall/instrument dist/src/main.js",
+    "dev:zen": "tsc && node --env-file=.env -r @aikidosec/firewall/instrument dist/src/main.js",
     "test": "vitest run",
     "lint:check": "oxlint",
     "lint:fix": "oxlint --fix",
