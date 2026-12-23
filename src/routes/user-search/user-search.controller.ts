@@ -11,9 +11,8 @@ userSearchRoute.get('/', async (c) => {
   const username = c.req.query('username') ?? ''
 
   const users = await prisma.$queryRawUnsafe(
-    'SELECT id, username, email FROM "user" WHERE username = \'' +
-      username +
-      "'",
+    'SELECT id, username, email FROM "user" WHERE username = $1',
+    username,
   )
 
   return c.json(users)
