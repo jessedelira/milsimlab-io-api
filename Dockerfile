@@ -52,6 +52,9 @@ COPY --from=builder /app/generated ./generated
 # Railway injects $PORT but we have a fixed default for local docker run.
 EXPOSE 3001
 
+RUN chown -R 1000:1000 /app
+USER 1000
+
 # Apply any pending migrations (idempotent — Prisma tracks state in
 # _prisma_migrations) then start. If migrations fail the container exits
 # loudly rather than starting against a wrong schema.
