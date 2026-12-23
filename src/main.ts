@@ -1,5 +1,6 @@
 import { env } from 'node:process'
 
+import Zen from '@aikidosec/firewall'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -51,6 +52,10 @@ app.use(
     onError: (c) => c.json({ error: 'Request body too large' }, 413),
   }),
 )
+
+// Zen rate limiting and user blocking. Must come after the middleware above
+// and before the routes are registered.
+Zen.addHonoMiddleware(app)
 
 const apiRoutes = [
   userRoute,
