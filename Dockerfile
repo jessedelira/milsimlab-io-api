@@ -55,4 +55,4 @@ EXPOSE 3001
 # Apply any pending migrations (idempotent — Prisma tracks state in
 # _prisma_migrations) then start. If migrations fail the container exits
 # loudly rather than starting against a wrong schema.
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/src/main.js"]
+CMD ["sh", "-c", "npx prisma migrate deploy && node -r @aikidosec/firewall/instrument dist/src/main.js"]

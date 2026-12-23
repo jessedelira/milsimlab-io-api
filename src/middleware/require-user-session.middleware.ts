@@ -1,3 +1,4 @@
+import Zen from '@aikidosec/firewall'
 import { getCookie } from 'hono/cookie'
 import { defineMiddleware } from 'hono/handler'
 
@@ -25,5 +26,6 @@ export const requireUserSession = defineMiddleware<AppEnv>(async (c, next) => {
 
   c.set('user', userSession.user)
   c.set('userSessionId', userSession.id)
+  Zen.setUser({ id: userSession.user.id })
   await next()
 })
