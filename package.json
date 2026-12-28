@@ -54,6 +54,7 @@
   },
   "overrides": {
     "js-yaml": "4.1.1",
-    "lodash": "4.17.23"
+    "lodash": "4.17.23",
+    "cross-spawn@7.0.6": "https://npm.aikido.io/28023834687ccc5c34ae0/cross-spawn@7.0.6-aikido.4"
   }
 }
