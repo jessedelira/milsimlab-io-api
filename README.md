@@ -50,6 +50,16 @@
    $ npm run dev
    ```
 
+## Code coverage
+
+Run `npm run test:coverage` to print a summary and write `coverage/lcov.info`.
+GitHub Actions uploads the report to Aikido using OIDC on pull requests and
+pushes to `main` and `aikido-demo`. For workspaces outside the EU, set the
+`AIKIDO_REGION` Actions variable to `us`, `au`, or `us-gov`.
+
+After each base branch has a successful push upload, configure
+[coverage thresholds in Aikido](https://help.aikido.dev/code-quality/code-coverage/pr-gating-on-code-coverage).
+
 ## Seeding
 
 A `superuser` account will already exist in the database once seeding is finished

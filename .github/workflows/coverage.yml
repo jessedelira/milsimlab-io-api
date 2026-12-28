@@ -1,0 +1,55 @@
+name: Coverage
+
+on:
+  pull_request:
+    branches: [main, aikido-demo]
+  push:
+    branches: [main, aikido-demo]
+
+permissions:
+  contents: read
+
+env:
+  COVERAGE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.COVERAGE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci
+        env:
+          DATABASE_URL: postgresql://user:password@localhost:5432/milsimlab
+      - run: npm run test:coverage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/lcov.info
+          if-no-files-found: error
+
+  upload:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.COVERAGE_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage
+          path: coverage
+      - name: Upload coverage to Aikido
+        uses: AikidoSec/code-coverage-github-action@e0637ab96a560c1ab11671c41a4a4668075bae0e # v2.1.1
+        with:
+          file-paths: coverage/lcov.info
+          region: ${{ vars.AIKIDO_REGION || 'eu' }}

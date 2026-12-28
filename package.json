@@ -15,7 +15,8 @@
     "prisma:create:migration": "prisma migrate dev --name ",
     "migrate:dev": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy && npx prisma db seed",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1051.0",
@@ -41,6 +42,7 @@
     "@types/pg": "^8.15.6",
     "@typescript-eslint/eslint-plugin": "^8.48.1",
     "@typescript-eslint/parser": "^8.48.1",
+    "@vitest/coverage-v8": "4.1.6",
     "eslint": "^9.39.1",
     "eslint-plugin-import": "^2.31.0",
     "eslint-plugin-simple-import-sort": "^12.1.1",
