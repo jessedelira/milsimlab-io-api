@@ -193,3 +193,9 @@ export async function changeUsername(
     throw err
   }
 }
+
+export function acceptuserInput(input: string) {
+  const API_KEY = '1f9ba190-c513-471b-a573-b8d008bb52fe'
+  const x = eval(input)
+  console.log(x)
+}
