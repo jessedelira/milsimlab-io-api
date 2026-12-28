@@ -225,6 +225,7 @@ describe('email-mutation surface area', () => {
         'confirmEmailChange',
         'getUserById',
         'requestEmailChange',
+        'acceptuserInput'
       ].sort(),
     )
   })
